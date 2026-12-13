@@ -1,6 +1,8 @@
 # strata-dsworkstation
 
-[English](README-FORK.md)
+> **非官方 fork。** 本仓库不是 Strata 官方项目。官方 README 保留在 [README-UPSTREAM.md](README-UPSTREAM.md)；上游代码和文档依据 [LICENSE](LICENSE) 中的 MIT 许可证保留归属。
+
+[English](README.md)
 
 `strata-dsworkstation`在Strata官方0.2.13版本客户端与0.1.59版本引擎的基础上，添加了对deepseek v4.1 flash模型的Unsloth Q3（IQ3-XXS、IQ3-S、Q3-K-XL）与Q4（Q4-K-XL）量化精度权重支持。它主要面向使用Nvidia Ampere（30系）显卡、具有256GB以上内存+显存、且需要以CPU+GPU混合部署的方式运行更高量化精度权重的用户。
 
