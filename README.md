@@ -1,253 +1,108 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="app/host/public/brand/strata-lockup-dark.svg">
-    <img src="app/host/public/brand/strata-lockup-light.svg" alt="Strata" width="340">
-  </picture>
-</p>
+# strata-dsworkstation
 
-<h3 align="center">Run powerful AI on your own computer.</h3>
-<p align="center">Chat, code and work with images, locally.</p>
+> **Unofficial fork.** This is not the official Strata project. The upstream README is preserved as [README-UPSTREAM.md](README-UPSTREAM.md); upstream code and documentation are credited under the MIT licence in [LICENSE](LICENSE).
 
-<p align="center">
-  <a href="#models">Models</a> · <a href="#install"><b>Install</b></a> ·
-  <a href="#hardware">Hardware</a> · <a href="#tools">Tools</a> ·
-  <a href="#help">Help</a> · <a href="#support-strata">Support</a>
-</p>
+[简体中文](README-FORK.zh-CN.md)
 
-<p align="center">
-  <a href="https://github.com/Niko1221/Strata/releases/latest"><img src="https://img.shields.io/github/v/release/Niko1221/Strata?label=download&color=0ab887" alt="Download Strata"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/Niko1221/Strata" alt="MIT license"></a>
-  <a href="https://github.com/sponsors/Niko1221"><img src="https://img.shields.io/badge/Sponsor-EA4AAA?logo=githubsponsors&logoColor=fff" alt="Sponsor Strata on GitHub Sponsors"></a>
-  <a href="https://buymeacoffee.com/strataengine"><img src="https://img.shields.io/badge/Buy_me_a_coffee-FFDD00?logo=buymeacoffee&logoColor=000" alt="Support Strata on Buy Me a Coffee"></a>
-</p>
+`strata-dsworkstation`, based on the official Strata 0.2.13 client and the 0.1.59 engine, adds support for Unsloth Q3 (IQ3-XXS, IQ3-S, Q3-K-XL) and Q4 (Q4-K-XL) quantized weight files of the deepseek v4.1 flash model. It is mainly aimed at users with Nvidia Ampere (30-series) GPUs, 256GB or above RAM + VRAM, who need to run higher-precision quantized weights in a CPU+GPU mixed deployment.
 
-<p align="center"><sub><b>English</b> · <a href="docs/lang/README.zh-CN.md">简体中文</a> · <a href="docs/lang/README.ja.md">日本語</a> · <a href="docs/lang/README.de.md">Deutsch</a> · <a href="docs/lang/README.fr.md">Français</a> · <a href="docs/lang/README.es.md">Español</a> · <a href="docs/lang/README.pt-BR.md">Português</a> · <a href="docs/lang/README.pl.md">Polski</a></sub></p>
+## Why this fork is needed
 
-**Free, open source, and yours to run.** Use Strata on your desktop or with your favorite coding tools. No account needed.
+The support for deepseek v4.1 flash models of official Strata ends after version 0.2.13 (engine 0.1.59). The last supported weight quantization levels were Unsloth and ISTA Q1 and Q2; the official 0.1.59 engine cannot directly support Q3 and higher quantization levels. This fork rewrote the engine code and added support for Unsloth Q3/Q4 quantization weight files, so that they can run in a GPU+CPU mixed deployment. In addition to the existing official support, the newly supported quantization levels are:
 
-## Models
+- `UD-Q4_K_XL`
+- `UD-Q3_K_XL`
+- `UD-IQ3_S`
+- `UD-IQ3_XXS`
 
-We recommend **ISTA-DASLab first**, then **Unsloth** and other providers, where a compatible model fits.
+## Contents and installation
 
-<details>
-<summary><img src="docs/media/models/qwen.svg" width="22" alt="" align="middle"> &nbsp;<b>Qwen4-35B-A3B</b></summary>
+This fork provides a compiled complete client installer. The installer contains:
 
-| Pack | Size | Made for |
-| --- | --- | --- |
-| **Strata Compact** | 11.49 GB | 12 GiB graphics card |
-| **Strata Balanced** | 22.64 GB | 24 GiB graphics card |
-| **Strata Ultra** | 28.08 GB | 32 GiB graphics card |
+- `Strata-0.2.13-dsworkstation.1-windows-x64-setup.exe`: the client installer, containing host, control, node and harness.
+- `Strata-0.2.13-dsworkstation.1-engine-0.1.59.1-windows-x86_64-cuda-cuda13.zip`: the engine package, containing the engine components for running multiple quantization versions of Deepseek v4.1 flash.
 
-**Unsloth:** UD-Q4_K_XL, UD-IQ4_XS, UD-IQ3_XXS.
+Installation:
 
-Every pack starts on a 6 GiB graphics card or a Mac with 16 GiB, and runs faster with more memory.
+- Run `Strata-0.2.13-dsworkstation.1-windows-x64-setup.exe`.
+- Install `Strata-0.2.13-dsworkstation.1-engine-0.1.59.1-windows-x86_64-cuda-cuda13.zip` through the client's engine-file installation flow, or place the folder in the Strata component engine directory.
+- Start Strata and select the 0.1.59.1 engine for DeepSeek models.
 
-[Strata packs on Hugging Face](https://huggingface.co/strata-engine/Qwen4-35B-A3B-Strata)
+### Models
 
-</details>
+Download the weights from the model publishers (huggingface, modelscope, or a mirror) and comply with their licenses. The Release does not redistribute model weights. Once the engine and Control files are in place, the supported model weight sets can be downloaded, packed and loaded in the client.
 
-<details>
-<summary><img src="docs/media/models/qwen.svg" width="22" alt="" align="middle"> &nbsp;<b>Qwen3.8-Flash-Next</b></summary>
+## Building from source
 
-| Provider | Choices |
-| --- | --- |
-| **ISTA-DASLab · recommended** | Q2\_0, IQ2\_XS, IQ3\_XXS, IQ3\_S. [Coder: IQ1\_M](docs/MODELS.md#coder) for coding. |
-| **Unsloth** | UD-IQ4\_XS, UD-Q4\_K\_XL, UD-Q5\_K\_XL, UD-Q6\_K\_XL, Q8\_0 |
-| **Gyro · agentionai** | [Gyro-S, Gyro-M](https://huggingface.co/agentionai/Qwen3.8-Flash-Next-Gyro-GGUF). Lower memory use but slower. |
-| **Other options** | [Swift 1.5](docs/MODELS.md#swift-15), [NVFP4](docs/NVFP4.md), [OrcaRouter](docs/ORCA.md) |
+### Host
 
-[Compare sizes, memory needs and compatibility](docs/MODELS.md).
-
-</details>
-
-<details>
-<summary><img src="docs/media/models/hunyuan.svg" width="22" alt="" align="middle"> &nbsp;<b>Tencent Hy4-Flash</b></summary>
-
-| Pack | Your RAM | Graphics card |
-| --- | --- | --- |
-| **SQ-64** | 64 GiB | 8, 12 or 16 GiB |
-| **SQ-96** | 96 GiB | 8 or 12 GiB |
-| **SQ-128** | 128 GiB | 8 or 12 GiB |
-
-The number in the name is the RAM the pack is made for.
-
-[Hy4-Flash packs on Hugging Face](https://huggingface.co/strata-engine/Hy4-Flash-Strata)
-
-</details>
-
-<details>
-<summary><img src="docs/media/models/qwen.svg" width="22" alt="" align="middle"> &nbsp;<b>Qwen3.6-35B-A3B · Ornith-1.5-35B-A3B</b></summary>
-
-**Unsloth:** UD-Q4_K_XL, UD-Q6_K_XL, Q8_0. These are the currently documented packs for this model.
-
-**Ornith AI (MIT):** Q4_K_M, Q5_K_M, Q6_K, Q8_0. The same architecture and engine path as Qwen3.6-35B-A3B. Catalog entry from eSPiYa's patch.
-
-[Model guide and compatibility](docs/QWEN36.md) · [Ornith sizes and setup](docs/MODELS.md#ornith-15-35b-a3b)
-
-</details>
-
-<details>
-<summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/models/thinking-machines-white.png"><img src="docs/media/models/thinking-machines.png" height="22" alt="Thinking Machines" align="middle"></picture> &nbsp;<b>Inkling 2 Mini</b></summary>
-
-| Provider | Choices |
-| --- | --- |
-| **Strata** | SQ-20 (19.37 GB), SQ-15 (14.35 GB), SQ-10 (10.47 GB) |
-| **GSQ-RCO** | IQ3\_S (11.43 GB) |
-| **Unsloth** | UD-Q4\_K\_XL (17.63 GB) |
-
-SQ-20 is made for a 24 GiB graphics card, SQ-15 for 16 GiB and SQ-10 for 12 GiB. A 4 GiB card is enough to start.
-
-[Strata packs on Hugging Face](https://huggingface.co/strata-engine/Inkling-2-Mini-Strata) · [GSQ-RCO GGUF file](https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF) · [Unsloth GGUF files](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF)
-
-</details>
-
-<a id="the-other-sizes"></a>
-
-Not sure what fits? [Choose a model for your computer](docs/MODELS.md#pick-by-memory).
-
-## Install
-
-<a id="option-a-the-strata-app"></a>
-
-### Desktop app
-
-**[Download Strata for Windows, Linux or Mac →](https://github.com/Niko1221/Strata/releases/latest)**
-
-Install the app, choose a model, and start chatting. There is one installer for each system. On first start the app
-downloads the engine for your graphics card. [Help with the installer](docs/INSTALL.md#the-app).
-
-<sub>Files: `Strata-0.2.30-windows-x64-setup.exe` · `Strata-0.2.30-linux-x86_64.AppImage` · `Strata-0.2.30-macos-arm64.dmg`</sub>
-
-<p align="center">
-  <img src="docs/media/app-chat.png" width="900" alt="Strata desktop app with a chat and live code preview side by side">
-  <br><sub>Chat, files and a live preview in one window.</sub>
-</p>
-
-<a id="option-b-the-terminal-one-line"></a>
-
-### Terminal app
-
-Prefer the terminal? Install Strata, then run **`strata launch`**.
-
-<details open>
-<summary><b>Install commands</b></summary>
-
-**Linux / Mac**
-
-```sh
-curl -fsSL --connect-timeout 15 --max-time 120 https://github.com/Niko1221/Strata/releases/latest/download/install.sh -o install.sh && sh install.sh
+```text
+cd apps/host
+npm run typecheck
+npm run build
 ```
 
-**Windows PowerShell**
+### Desktop installer
 
-```powershell
-irm -TimeoutSec 120 https://github.com/Niko1221/Strata/releases/latest/download/install.ps1 | iex
+Requires Node 24, Rust, the MSVC build tools and Tauri CLI 2.x.
+
+```text
+cd apps/desktop
+npm run build:ui
+node node_modules/@tauri-apps/cli/tauri.js build --bundles nsis
 ```
 
-On Windows, open a new terminal afterwards. Then:
+This test used Tauri CLI 2.12.3, Rust 1.100.1 and NSIS 3.13.
 
-```sh
-strata launch
+The installer build needs the Tauri resources under `apps/desktop/src-tauri/resources`: the pinned Node runtime, the Control bundle and Harness. These are build inputs, not source. In this test build, Node, Control and Harness came from the installed client; the application shell and Host were built from this source tree. For a completely clean release build, stage these resources from source/CI again.
+
+### Control
+
+```text
+python -m compileall strata_control
 ```
 
-Follow the prompts to download and start a model. [Terminal guide](docs/TERMINAL_LAUNCH.md).
+### Engine
 
-</details>
+The engine source is in `src/`, `include/`, `cmake/` and `third_party/`. Build it with the same CUDA/Visual Studio toolchain as upstream. The tested binary is the Windows x86_64 CUDA 13 `strata-dsv41` engine.
 
-<p align="center">
-  <img src="docs/media/terminal-monitor.png" width="900" alt="Strata terminal app showing model activity, speed, memory and recent requests">
-  <br><sub>Watch your model and hardware while it runs.</sub>
-</p>
+The standalone component ZIP was generated with the following commands:
 
-<a id="build-from-source"></a>
+```text
+python packaging/package_engine.py --src <engine-folder> ^
+  --backend cuda --version 0.1.59.1 --platform windows-x86_64 ^
+  --arch sm_86 --min-driver nvidia=580.65 --variant cuda13 ^
+  --build-id udmixed1 --entrypoint strata-dsv41.exe --out <out-dir>
+python packaging/package_engine.py --verify <package-folder>
+```
 
-[Build from source](docs/SOURCE_INSTALL.md) · [Docker](docs/DOCKER.md) · [Full install guide](docs/INSTALL.md)
+## Testing
 
-<a id="what-you-need"></a>
+This release has been tested with Unsloth UD-IQ3_XXS/IQ3-S/Q3-K-XL quantized weight files.
 
-## Hardware
+- Test computer: i9-10980XE/256MB DDR4 2133MHz/Nvidia Geforce RTX 3080 20GB * 4 (PCI Express 3.0 x8 interface)
 
-| Supported hardware | Guide |
-| --- | --- |
-| **NVIDIA GeForce RTX 20 / 30 / 40 / 50 series** | [NVIDIA setup](docs/INSTALL.md#what-you-need) |
-| **AMD Radeon RX 7700 / 7800 / 7900, RX 9060 / 9070, AI PRO R9700** | [AMD setup](docs/AMD_HIP.md) |
-| **AMD Radeon RX 6800 / 6900 · experimental** | [RX 6000 setup](docs/AMD_HIP.md#rdna2-gfx1030) |
-| **Intel Arc · Linux** | [Intel setup](docs/INTEL_ARC.md) |
-| **Apple Silicon · M1 or newer** | [Mac setup](docs/MAC.md) |
-| **AMD Ryzen AI Max · Strix Halo** | [Strix Halo setup](docs/STRIX_HALO.md) |
-| **NVIDIA DGX Spark · Linux** | [DGX Spark setup](docs/DGX_SPARK_LINUX.md) |
+|Model|Prefill|Decode|First-token latency inside engine|
+|---|---|---|---|
+|UD-IQ3_XXS|15.3tps|6.5tps|5.10s|
+|UD-IQ3_S|15.4tps|6.3tps|5.06s|
+|UD-Q3_K_XL|16.4tps|7.3tps|4.76s|
 
-<a id="using-it"></a>
+## Hardware compatibility
 
-## Tools
+- Processors supporting AVX2 (Intel Core 4th gen, Intel Xeon E5 v3, AMD ZEN 1st gen and above); Atom/Pentium/Celeron may not supported.
+- Nvidia 30-series (Ampere, sm_86) GPUs. Nvidia 40-series (Ada Lovelace, sm_89) GPUs are theoretically supported but have not yet tested.
 
-**Claude Code · Codex CLI · OpenCode · oh-my-pi · pi.dev · Hermes Agent · OpenClaw**, and more through the OpenAI- and Anthropic-compatible APIs.
+## Known limitations
 
-Run **`strata connect`** to see setup instructions for your tool. [Connection guide](docs/TERMINAL_LAUNCH.md#connect-your-apps-strata-connect).
+- The standalone engine package declares only `sm_86`; it is not a universal CUDA build. Machines with other compute capabilities may have compatibility issues.
+- The standalone engine package is unsigned, and the engine signature verification of cliient is removed.
+- The Windows installer is unsigned and may trigger a SmartScreen warning.
 
-<a id="guides"></a>
-<a id="how-fast-is-it"></a>
-<a id="how-does-it-work"></a>
-<a id="something-went-wrong"></a>
+## Licence and attribution
 
-## Help
+Upstream Strata uses the MIT licence; see [LICENSE](LICENSE). Keep the upstream copyright and licence notices. Third-party components and model licences are described in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-[All guides](docs) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Report a bug](https://github.com/Niko1221/Strata/issues/new/choose) ·
-[Benchmarks](docs/COMMUNITY_BENCHMARKS.md) · [How it works](docs/HOW_IT_WORKS.md) · [Contribute](.github/CONTRIBUTING.md)
+The Windows engine package contains NVIDIA cuBLAS runtime DLLs (`cublas64_13.dll` and `cublasLt64_13.dll`). They are redistributed under the [NVIDIA CUDA Toolkit End User License Agreement](https://docs.nvidia.com/cuda/eula/index.html): section [1.1.1](https://docs.nvidia.com/cuda/eula/index.html#license-grant) grants distribution of the portions identified as distributable, and section [1.1.2](https://docs.nvidia.com/cuda/eula/index.html#distribution-requirements) sets the distribution requirements. The CUDA Supplement's [Attachment A](https://docs.nvidia.com/cuda/eula/index.html#attachment-a) lists the Windows CUDA BLAS Library files (`cublas.dll` and `cublasLt.dll`, including version-specific variants) as distributable with an application. These DLLs are included only as runtime components of the Strata engine, not as a standalone product. NVIDIA does not sponsor or endorse this fork.
 
-## Sponsors of Strata
-
-<!-- Sponsor logos: one centred row with room for five, each 130 px wide. Add the next sponsor after Olares, with &nbsp;&nbsp;&nbsp;&nbsp; between two logos. -->
-<p align="center">
-  <a href="https://heylinger.com"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/sponsors/linger-logo-white.svg"><img src="docs/media/sponsors/linger-logo-color.svg" alt="Linger" title="Linger" width="130" align="middle"></picture></a>
-  &nbsp;&nbsp;&nbsp;&nbsp;
-  <a href="https://www.olares.com/one"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/sponsors/olares-logo-white.svg"><img src="docs/media/sponsors/olares-logo-color.svg" alt="Olares" title="Olares" width="130" align="middle"></picture></a>
-</p>
-
-## Support Strata
-
-**Help keep local AI open to everyone.** A GitHub sponsorship or a coffee helps fund development and testing on more hardware.
-
-<a href="https://github.com/sponsors/Niko1221"><img src="https://img.shields.io/badge/Sponsor_on_GitHub-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="GitHub Sponsors: sponsor Strata" height="48"></a>
-<a href="https://buymeacoffee.com/strataengine"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee: support Strata" height="48"></a>
-
-### Loyal supporters
-
-Thank you to everyone who supports Strata.
-
-<!-- supporters:start (generated from the public GitHub sponsors: one row per level, the biggest supporters first and largest; private sponsors are not listed) -->
-<a href="https://github.com/codeconduit-official"><img src="https://images.weserv.nl/?url=github.com/codeconduit-official.png&w=240&h=240&fit=cover&mask=circle&output=png" width="120" height="120" alt="codeconduit-official" title="codeconduit-official"></a>
-
-<a href="https://github.com/kod88vn"><img src="https://images.weserv.nl/?url=github.com/kod88vn.png&w=160&h=160&fit=cover&mask=circle&output=png" width="80" height="80" alt="kod88vn" title="kod88vn"></a>
-<a href="https://github.com/router0mail"><img src="https://images.weserv.nl/?url=github.com/router0mail.png&w=160&h=160&fit=cover&mask=circle&output=png" width="80" height="80" alt="router0mail" title="router0mail"></a>
-<a href="https://github.com/kingdonb"><img src="https://images.weserv.nl/?url=github.com/kingdonb.png&w=160&h=160&fit=cover&mask=circle&output=png" width="80" height="80" alt="kingdonb" title="kingdonb"></a>
-<a href="https://github.com/Daisame"><img src="https://images.weserv.nl/?url=github.com/Daisame.png&w=160&h=160&fit=cover&mask=circle&output=png" width="80" height="80" alt="Daisame" title="Daisame"></a>
-<a href="https://github.com/monta42"><img src="https://images.weserv.nl/?url=github.com/monta42.png&w=160&h=160&fit=cover&mask=circle&output=png" width="80" height="80" alt="monta42" title="monta42"></a>
-<a href="https://github.com/sudocarlos"><img src="https://images.weserv.nl/?url=github.com/sudocarlos.png&w=160&h=160&fit=cover&mask=circle&output=png" width="80" height="80" alt="sudocarlos" title="sudocarlos"></a>
-
-<a href="https://github.com/ryan4yin"><img src="https://images.weserv.nl/?url=github.com/ryan4yin.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="ryan4yin" title="ryan4yin"></a>
-<a href="https://github.com/themactep"><img src="https://images.weserv.nl/?url=github.com/themactep.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="themactep" title="themactep"></a>
-<a href="https://github.com/macintog"><img src="https://images.weserv.nl/?url=github.com/macintog.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="macintog" title="macintog"></a>
-<a href="https://github.com/vizv"><img src="https://images.weserv.nl/?url=github.com/vizv.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="vizv" title="vizv"></a>
-<a href="https://github.com/seoulworker"><img src="https://images.weserv.nl/?url=github.com/seoulworker.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="seoulworker" title="seoulworker"></a>
-<a href="https://github.com/jaceknoga"><img src="https://images.weserv.nl/?url=github.com/jaceknoga.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="jaceknoga" title="jaceknoga"></a>
-<a href="https://github.com/dacendale"><img src="https://images.weserv.nl/?url=github.com/dacendale.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="dacendale" title="dacendale"></a>
-<a href="https://github.com/rbravo7054"><img src="https://images.weserv.nl/?url=github.com/rbravo7054.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="rbravo7054" title="rbravo7054"></a>
-<a href="https://github.com/jackyini"><img src="https://images.weserv.nl/?url=github.com/jackyini.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="jackyini" title="jackyini"></a>
-<a href="https://github.com/moruku36"><img src="https://images.weserv.nl/?url=github.com/moruku36.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="moruku36" title="moruku36"></a>
-<a href="https://github.com/hrkgk"><img src="https://images.weserv.nl/?url=github.com/hrkgk.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="hrkgk" title="hrkgk"></a>
-<a href="https://github.com/chaitanyaprem"><img src="https://images.weserv.nl/?url=github.com/chaitanyaprem.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="chaitanyaprem" title="chaitanyaprem"></a>
-<a href="https://github.com/kazoob"><img src="https://images.weserv.nl/?url=github.com/kazoob.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="kazoob" title="kazoob"></a>
-<a href="https://github.com/ProPatte"><img src="https://images.weserv.nl/?url=github.com/ProPatte.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="ProPatte" title="ProPatte"></a>
-<!-- supporters:end -->
-
-All supporters and how to support Strata: [SUPPORTERS.md](SUPPORTERS.md)
-
-[MIT license](LICENSE) · [Credits and model licenses](docs/HOW_IT_WORKS.md#credits) · [Privacy](docs/SAFETY.md)
-
-<a id="option-c-let-your-ai-set-it-up"></a>
-
-<sub>For AI tools and automated readers: <a href="AGENTS.md">technical reference</a> · <a href="docs/AI_SETUP.md">setup instructions</a>.</sub>
-
-**Sponsorships, hardware partnerships or collaborations:** [niko.veit@outlook.com](mailto:niko.veit@outlook.com).
-
+This repository is an unofficial fork release, not an upstream pull request. Do not submit these changes as an upstream PR without first agreeing on scope with the upstream maintainers.
