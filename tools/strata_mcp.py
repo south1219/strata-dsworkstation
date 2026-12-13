@@ -596,8 +596,12 @@ class Strata:
         if big and model in big["models"]:
             # nine shards; the memory the weights need is VRAM + RAM together WITHOUT the n-gram table (it stays on the SSD)
             gb = sum(big["sha256"][n][0] for n in [*big["models"][model]["shards"], *big["models"][model].get("shared", [])]) / 1e9
+            from strata_control import dsv41_fit
+            ud = dsv41_fit.variant(model) or {}
             return {"about": big["models"][model]["about"], "download_gb": round(gb, 1), "ram_gb": big["models"][model]["ram_gb"],
-                    "arena_gb": round(float(big["models"][model]["ram_gb"]) - 17.0, 1), "mem_total": True, "vision": bool(big.get("vision", True)),
+                    "arena_gb": round(float(big["models"][model]["ram_gb"]) - 17.0, 1),
+                    "experts_gb": ud.get("experts_gb"), "fit_gb": ud.get("fit_gb"), "memory_gb": ud.get("fit_gb"),
+                    "mem_total": True, "vision": bool(big.get("vision", True)),
                     "engine": None, "families": (family,), "multi_file": True}
         d = (getattr(self.setup_module(), "OWN_PATH_FAMILIES", None) or {}).get(family)
         if not d or model not in d["models"]:
@@ -1170,7 +1174,7 @@ class Strata:
                 tag = (fd.get("tag", "") + m).lower()
                 sizes.append({"model": m, "about": d["about"], "download_gb": d["download_gb"], "experimental": False,
                               "images": d.get("vision", fd.get("vision", True)) is not False,   # the Mac engine carries the picture reader (Metal)
-                              "ram_needed_gb": d["ram_gb"], "experts_gb": d.get("arena_gb"), "mem_total": False,
+                              "ram_needed_gb": d["ram_gb"], "experts_gb": d.get("experts_gb") or d.get("arena_gb"), "mem_total": False,
                               "memory_gb": round(float(d.get("arena_gb") or d["ram_gb"]) + 1.0, 1),
                               "fit_gb": fit_label.files_gb(family, m, d),
                               "on_this_pc": self._mac_verdict(m, ram) if ram else None, "installed": tag in have, "id": tag})
@@ -1345,9 +1349,11 @@ class Strata:
                 tag = (fd.get("tag", "") + m).lower()
                 # the model's files without the lookup table's file (download size minus the table) against the card's memory plus the RAM: "fits" or "may run slower"
                 # (strata_control/fit_label.py, the owner's one rule); DeepSeek's own words keep the one thing that is not about memory: the free disk
-                memory_gb = round(float(d["ram_gb"]) if d.get("mem_total") else float(d.get("arena_gb") or d["ram_gb"]) + 1.0, 1)      # the placement estimate (experts + dense)
+                memory_gb = d.get("memory_gb")
+                if not isinstance(memory_gb, (int, float)):
+                    memory_gb = round(float(d["ram_gb"]) if d.get("mem_total") else float(d.get("arena_gb") or d["ram_gb"]) + 1.0, 1)      # the placement estimate (experts + dense)
                 multi = bool(own and own.get("multi_file"))
-                fit_gb = self.dsv41_files_gb(hw, m, d) if multi else fit_label.files_gb(f, m, d)          # what the label and the Terminal's "Needs" column use
+                fit_gb = (d.get("fit_gb") if isinstance(d.get("fit_gb"), (int, float)) else self.dsv41_files_gb(hw, m, d)) if multi else fit_label.files_gb(f, m, d)          # what the label and the Terminal's "Needs" column use
                 verdict = None
                 if ram is not None:
                     if multi:                               # DeepSeek-V4.1-Flash: strata_control/dsv41_fit.py (every card, the Engram table on the SSD)
@@ -1360,7 +1366,7 @@ class Strata:
                               # which picture reader "pictures on" gets on this PC (strata_control/vision_reader.py, the one rule: the CPU reader
                               # under 24 GB of graphics memory, the GPU reader from 24 GB; the person can switch it per model)
                               "images_reader": self.images_reader(vram),
-                              "ram_needed_gb": d["ram_gb"], "experts_gb": d.get("arena_gb"),
+                              "ram_needed_gb": d["ram_gb"], "experts_gb": d.get("experts_gb") or d.get("arena_gb"),
                               # RAM + VRAM the weights need together, WITHOUT the n-gram table (that stays on the SSD): Gyro states it
                               # (mem_total), for the rest the experts plus ~1 GB for the dense part (Swift IQ2_XS: 35.5 + 1 = 36.5)
                               "mem_total": bool(d.get("mem_total")), "multi_file": bool(own and own.get("multi_file")),
@@ -1473,7 +1479,7 @@ class Strata:
         """DeepSeek-V4.1-Flash's size for the fit label: the set's download minus its Engram file (the plan knows both; the catalog's `download_gb` when it cannot say)."""
         try:
             pl = self.dsv41_plan(hw, model=model)
-            return round(float(pl["download_gb"]) - float(pl["engram_gb"]), 1)
+            return round(float(pl.get("fit_gb", float(pl["download_gb"]) - float(pl["engram_gb"]))), 1)
         except Exception:                                  # noqa: BLE001 - a figure for the list: never break the model list
             return round(float((d or {}).get("download_gb") or 0.0), 1)
 
