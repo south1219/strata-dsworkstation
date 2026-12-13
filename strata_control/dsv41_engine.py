@@ -172,10 +172,12 @@ def _remove_older(dest: Path, keep: str) -> None:
             shutil.rmtree(old, ignore_errors=True)
 
 
-def install_package(dest: Path, package: str | os.PathLike, *, emit: Callable[[str], None] = print) -> Path | None:
+def install_package(dest: Path, package: str | os.PathLike, *, emit: Callable[[str], None] = print,
+                    allow_unsigned: bool = False) -> Path | None:
     """Install a DeepSeek engine package the person downloaded from the release page (a .tar.gz / .zip, or the unpacked folder) into `dest`.
     Checked before anything is installed: it is a DeepSeek engine package for this system, its manifest is signed by a key Strata trusts, and every
-    file matches the hash in the manifest.  Returns the new strata-dsv41, or None with a plain line through `emit`."""
+    file matches the hash in the manifest.  A locally selected file may explicitly allow an unsigned package; the file hashes are still checked.
+    Returns the new strata-dsv41, or None with a plain line through `emit`."""
     from strata_control import engine_component as ec, signing, updater
     from strata_control.targets import host_platform
 
@@ -223,7 +225,7 @@ def install_package(dest: Path, package: str | os.PathLike, *, emit: Callable[[s
         outer = ec._verifier
         signing.install_component_verifier(signing.load_trusted_keys())
         try:
-            ec.verify_signature(component, {**os.environ, ec.ENV_REQUIRE_SIGNED: "1"})
+            ec.verify_signature(component, {**os.environ, ec.ENV_REQUIRE_SIGNED: "0" if allow_unsigned else "1"})
             ec.verify(component, full=True)
         except ec.ComponentProblem as exc:
             emit(f"{src.name} did not pass its check ({exc}). It may be damaged or not from the Strata release: download it again from the release page.")
