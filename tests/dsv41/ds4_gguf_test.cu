@@ -1896,10 +1896,216 @@ void test_engram_q6k(cudaStream_t s) {
     cudaFree(d_rows), cudaFree(d_out);
 }
 
+int test_mixed_cpu(const char* path, cudaStream_t s) {
+    _putenv_s("DS4_IQ_Q8K", "1");   // the CPU lane's i-quant activation: Q8_K
+    std::FILE* f = std::fopen(path, "rb");
+    if (f == nullptr) { std::printf("mixed: cannot open %s\n", path); return 1; }
+    char magic[8]; int32_t h[6]; int64_t sz[3];
+    if (std::fread(magic, 1, 8, f) != 8 || std::memcmp(magic, "MIXT1\0\0\0", 8) != 0 ||
+        std::fread(h, 4, 6, f) != 6 || std::fread(sz, 8, 3, f) != 3) {
+        std::printf("mixed: short header\n"); std::fclose(f); return 1;
+    }
+    const int E = h[0], FF = h[1], n_tok = h[2], n_exp = h[3], tg = h[4], td = h[5];
+    const int64_t gb = sz[0], ub = sz[1], db = sz[2];
+    std::printf("mixed: E %d FF %d tokens %d experts %d types %d/%d bytes %lld/%lld/%lld\n",
+                E, FF, n_tok, n_exp, tg, td, (long long) gb, (long long) ub, (long long) db);
+    std::vector<float> x((size_t) n_tok * E);
+    if (std::fread(x.data(), 4, x.size(), f) != x.size()) { std::printf("mixed: short x\n"); std::fclose(f); return 1; }
+    gg::IqCpu fm; std::string err;
+    if (!gg::iq_cpu_fmt(tg, tg, E, FF, fm, err)) { std::printf("iq_cpu_fmt: %s\n", err.c_str()); std::fclose(f); return 1; }
+    const size_t gr = gg::type_row_bytes(tg, E), rb = gg::mx_row_bytes(FF), ma = gg::mx_act_bytes(FF);
+    const size_t ab = fm.act_bytes;
+    int fails = 0;
+    const int np = std::min(6, n_exp);
+    std::vector<float> cpu_all((size_t) np * n_tok * E);
+    std::vector<unsigned long long> blobs((size_t) np);
+    std::vector<float> weights((size_t) np);
+    for (int e = 0; e < np; ++e) weights[(size_t) e] = 0.2f + 0.05f * (float) e;
+    for (int e = 0; e < n_exp; ++e) {
+        std::vector<uint8_t> g((size_t) gb), u((size_t) ub), d((size_t) db);
+        if (std::fread(g.data(), 1, g.size(), f) != g.size() || std::fread(u.data(), 1, u.size(), f) != u.size() ||
+            std::fread(d.data(), 1, d.size(), f) != d.size()) { std::printf("mixed: short expert %d\n", e); std::fclose(f); return 1; }
+        unsigned long long* dplan = nullptr; float* dplanw = nullptr; uint8_t* dblob = nullptr;
+        float* dx = nullptr; float* dh = nullptr; float* dy = nullptr;
+        std::vector<uint8_t> blob((size_t) (gb + ub + db));
+        std::memcpy(blob.data(), g.data(), (size_t) gb);
+        std::memcpy(blob.data() + gb, u.data(), (size_t) ub);
+        std::memcpy(blob.data() + gb + ub, d.data(), (size_t) db);
+        CU(cudaMalloc(&dblob, blob.size()));
+        CU(cudaMemcpy(dblob, blob.data(), blob.size(), cudaMemcpyHostToDevice));
+        CU(cudaMalloc(&dplan, sizeof(unsigned long long)));
+        CU(cudaMemcpy(dplan, &dblob, sizeof(unsigned long long), cudaMemcpyHostToDevice));
+        std::vector<float> one(1, 1.0f);
+        CU(cudaMalloc(&dplanw, sizeof(float)));
+        CU(cudaMemcpy(dplanw, one.data(), sizeof(float), cudaMemcpyHostToDevice));
+        CU(cudaMalloc(&dx, (size_t) E * 4)); CU(cudaMalloc(&dh, (size_t) FF * 4)); CU(cudaMalloc(&dy, (size_t) E * 4));
+        CU(cudaMemcpy(dx, x.data(), (size_t) E * 4, cudaMemcpyHostToDevice));
+        for (int n = 1; n <= n_tok; ++n) {
+            std::vector<uint8_t> act((size_t) n * ab), mxact((size_t) n * ma);
+            std::vector<float> hc((size_t) n * FF), href((size_t) n * FF), y((size_t) n * E), yd((size_t) n * E), yr((size_t) n * E);
+            std::vector<const void*> ap((size_t) n); std::vector<const void*> amp((size_t) n);
+            std::vector<float*> hp((size_t) n), yp((size_t) n);
+            std::vector<float*> ydp((size_t) n), yrp((size_t) n);
+            for (int t = 0; t < n; ++t) {
+                gg::iq_cpu_quant(fm.gu_act, x.data() + (size_t) t * E, E, act.data() + (size_t) t * ab);
+                ap[(size_t) t] = act.data() + (size_t) t * ab;
+                hp[(size_t) t] = hc.data() + (size_t) t * FF;
+                yp[(size_t) t] = y.data() + (size_t) t * E;
+                ydp[(size_t) t] = yd.data() + (size_t) t * E;
+                yrp[(size_t) t] = yr.data() + (size_t) t * E;
+            }
+            gg::iq_cpu_gate_up(fm, g.data(), u.data(), ap.data(), n, hp.data(), 0, FF, 0.0f);
+            for (int t = 0; t < n; ++t) gg::mx_quant(hc.data() + (size_t) t * FF, FF, mxact.data() + (size_t) t * ma);
+            for (int t = 0; t < n; ++t) amp[(size_t) t] = mxact.data() + (size_t) t * ma;
+            gg::mx_rows(d.data(), rb, FF, 0, E, amp.data(), n, yp.data());
+            std::vector<uint16_t> wr((size_t) E);
+            double hmax = 0, hrel = 0;
+            for (int t = 0; t < n; ++t) {
+                const std::vector<float> xr = act_round(x.data() + (size_t) t * E, E);
+                for (int r = 0; r < FF; ++r) {
+                    double gs = 0, us = 0;
+                    if (!gg::gg_row_to_bf16(tg, g.data() + (size_t) r * gr, E, wr.data())) { std::printf("decode gate failed\n"); return 1; }
+                    for (int i = 0; i < E; ++i) { uint32_t z = (uint32_t) wr[(size_t) i] << 16; float w; std::memcpy(&w, &z, 4); gs += (double) xr[i] * w; }
+                    if (!gg::gg_row_to_bf16(tg, u.data() + (size_t) r * gr, E, wr.data())) { std::printf("decode up failed\n"); return 1; }
+                    for (int i = 0; i < E; ++i) { uint32_t z = (uint32_t) wr[(size_t) i] << 16; float w; std::memcpy(&w, &z, 4); us += (double) xr[i] * w; }
+                    const double hv = gs / (1.0 + std::exp(-gs)) * us;
+                    href[(size_t) t * FF + r] = (float) hv;
+                    const double dd = std::fabs(hv - (double) hc[(size_t) t * FF + r]);
+                    hmax = std::max(hmax, dd);
+                    hrel = std::max(hrel, dd / (std::fabs(hv) + 1e-9));
+                }
+            }
+            std::vector<float> hq((size_t) n * FF);
+            for (int t = 0; t < n; ++t) {
+                const std::vector<float> q = q8_round(href.data() + (size_t) t * FF, FF);
+                std::copy(q.begin(), q.end(), hq.begin() + (size_t) t * FF);
+            }
+            std::vector<const float*> hqp((size_t) n);
+            for (int t = 0; t < n; ++t) hqp[(size_t) t] = hq.data() + (size_t) t * FF;
+            gg::mx_cpu_rows(d.data(), rb, FF, 0, E, hqp.data(), n, yrp.data());   // full reference: ref h q8-rounded
+            std::vector<float> hcq((size_t) n * FF);
+            for (int t = 0; t < n; ++t) {
+                const std::vector<float> q = q8_round(hc.data() + (size_t) t * FF, FF);
+                std::copy(q.begin(), q.end(), hcq.begin() + (size_t) t * FF);
+            }
+            std::vector<const float*> hcqp((size_t) n);
+            for (int t = 0; t < n; ++t) hcqp[(size_t) t] = hcq.data() + (size_t) t * FF;
+            gg::mx_cpu_rows(d.data(), rb, FF, 0, E, hcqp.data(), n, ydp.data());   // down from CPU h, q8-rounded
+            double yfull = 0, ydmax = 0;
+            for (int t = 0; t < n; ++t) for (int i = 0; i < E; ++i) {
+                yfull = std::max(yfull, std::fabs((double) y[(size_t) t * E + i] - (double) yr[(size_t) t * E + i]));
+                ydmax = std::max(ydmax, std::fabs((double) y[(size_t) t * E + i] - (double) yd[(size_t) t * E + i]));
+            }
+            std::printf("mixed e=%d n=%d hmax=%.6g hrel=%.3e yfull=%.6g ydown=%.6g\n", e, n, hmax, hrel, yfull, ydmax);
+            if (e < np && n == n_tok) {
+                std::copy(y.begin(), y.end(), cpu_all.begin() + (size_t) e * n_tok * E);
+                blobs[(size_t) e] = (unsigned long long) dblob;
+            }
+            if (n == 1) {
+                x3::MoeArgs ma;
+                ma.plan_ptr = dplan;
+                ma.plan_w = dplanw;
+                ma.lay.fmt = 2;
+                ma.lay.K[0] = tg; ma.lay.K[1] = tg; ma.lay.K[2] = td;
+                ma.lay.trellis[0] = 0; ma.lay.trellis[1] = (size_t) gb; ma.lay.trellis[2] = (size_t) (gb + ub);
+                ma.lay.suh[0] = ma.lay.svh[0] = 0;
+                ma.lay.suh[1] = ma.lay.svh[1] = (size_t) gb;
+                ma.lay.suh[2] = ma.lay.svh[2] = (size_t) (gb + ub);
+                ma.k = 1; ma.n_embd = E; ma.n_ff = FF; ma.limit = 0.0f;
+                gg::moe_gate_up(ma, dx, dh, s);
+                gg::moe_down(ma, dh, nullptr, dy, s);
+                CU(cudaStreamSynchronize(s));
+                std::vector<float> gh((size_t) FF), gy((size_t) E);
+                CU(cudaMemcpy(gh.data(), dh, gh.size() * 4, cudaMemcpyDeviceToHost));
+                CU(cudaMemcpy(gy.data(), dy, gy.size() * 4, cudaMemcpyDeviceToHost));
+                double ghd = 0, gyd = 0, ghc = 0, gyc = 0;
+                for (int r = 0; r < FF; ++r) {
+                    ghd = std::max(ghd, std::fabs((double) gh[(size_t) r] - (double) href[(size_t) r]));
+                    ghc = std::max(ghc, std::fabs((double) gh[(size_t) r] - (double) hc[(size_t) r]));
+                }
+                for (int i = 0; i < E; ++i) {
+                    gyd = std::max(gyd, std::fabs((double) gy[(size_t) i] - (double) yr[(size_t) i]));
+                    gyc = std::max(gyc, std::fabs((double) gy[(size_t) i] - (double) y[(size_t) i]));
+                }
+                std::printf("mixed e=%d GPU h-ref=%.6g h-cpu=%.6g y-ref=%.6g y-cpu=%.6g\n", e, ghd, ghc, gyd, gyc);
+                // the prompt path's set form: F16 h, one row
+                {
+                    int* dridx = nullptr; int* db = nullptr; uint16_t* dh16 = nullptr;
+                    CU(cudaMalloc(&dridx, sizeof(int))); int zero = 0; CU(cudaMemcpy(dridx, &zero, sizeof(int), cudaMemcpyHostToDevice));
+                    CU(cudaMalloc(&db, 2 * sizeof(int))); int bnd[2] = {0, 1}; CU(cudaMemcpy(db, bnd, sizeof(bnd), cudaMemcpyHostToDevice));
+                    CU(cudaMalloc(&dh16, (size_t) FF * 2));
+                    x3::SetArgs sa;
+                    sa.wbase = dblob; sa.stride = blob.size(); sa.lay = ma.lay;
+                    sa.n_exp = 1; sa.bounds = db; sa.row0 = 0; sa.max_rows = 1;
+                    sa.n_embd = E; sa.n_ff = FF; sa.limit = 0.0f; sa.x16 = nullptr;
+                    gg::set_gate_up(sa, dx, E, dridx, dh16, FF, s);
+                    gg::set_down(sa, dh16, FF, dy, E, s);
+                    CU(cudaStreamSynchronize(s));
+                    std::vector<__half> sh((size_t) FF); std::vector<float> sy((size_t) E);
+                    CU(cudaMemcpy(sh.data(), dh16, sh.size() * 2, cudaMemcpyDeviceToHost));
+                    CU(cudaMemcpy(sy.data(), dy, sy.size() * 4, cudaMemcpyDeviceToHost));
+                    double shc = 0, syc = 0;
+                    double sh16 = 0;
+                    for (int r = 0; r < FF; ++r) {
+                        const double sv = (double) __half2float(sh[(size_t) r]);
+                        shc = std::max(shc, std::fabs(sv - (double) hc[(size_t) r]));
+                        const double hv16 = (double) __half2float(__float2half(hc[(size_t) r]));
+                        sh16 = std::max(sh16, std::fabs(sv - hv16));
+                    }
+                    for (int i = 0; i < E; ++i) syc = std::max(syc, std::fabs((double) sy[(size_t) i] - (double) y[(size_t) i]));
+                    std::printf("mixed e=%d SET h-cpu=%.6g h-vs-f16=%.6g y-cpu=%.6g\n", e, shc, sh16, syc);
+                    cudaFree(dridx); cudaFree(db); cudaFree(dh16);
+                }
+            }
+            if (!(hrel < 2e-3 && yfull < 2e-2)) ++fails;
+        }
+    }
+    if (np > 0) {
+        unsigned long long* dplan = nullptr; float* dplanw = nullptr; float* dx = nullptr; float* dh = nullptr; float* dy = nullptr;
+        CU(cudaMalloc(&dplan, (size_t) np * sizeof(unsigned long long)));
+        CU(cudaMemcpy(dplan, blobs.data(), (size_t) np * sizeof(unsigned long long), cudaMemcpyHostToDevice));
+        CU(cudaMalloc(&dplanw, (size_t) np * sizeof(float)));
+        CU(cudaMemcpy(dplanw, weights.data(), (size_t) np * sizeof(float), cudaMemcpyHostToDevice));
+        CU(cudaMalloc(&dx, (size_t) E * 4));
+        CU(cudaMalloc(&dh, (size_t) np * FF * 4));
+        CU(cudaMalloc(&dy, (size_t) E * 4));
+        x3::MoeArgs ma;
+        ma.plan_ptr = dplan; ma.plan_w = dplanw;
+        ma.lay.fmt = 2;
+        ma.lay.K[0] = tg; ma.lay.K[1] = tg; ma.lay.K[2] = td;
+        ma.lay.trellis[0] = 0; ma.lay.trellis[1] = (size_t) gb; ma.lay.trellis[2] = (size_t) (gb + ub);
+        ma.lay.suh[0] = ma.lay.svh[0] = 0;
+        ma.lay.suh[1] = ma.lay.svh[1] = (size_t) gb;
+        ma.lay.suh[2] = ma.lay.svh[2] = (size_t) (gb + ub);
+        ma.k = np; ma.n_embd = E; ma.n_ff = FF; ma.limit = 0.0f;
+        double pmax = 0.0;
+        for (int t = 0; t < n_tok; ++t) {
+            CU(cudaMemcpy(dx, x.data() + (size_t) t * E, (size_t) E * 4, cudaMemcpyHostToDevice));
+            gg::moe_gate_up(ma, dx, dh, s);
+            gg::moe_down(ma, dh, nullptr, dy, s);
+            CU(cudaStreamSynchronize(s));
+            std::vector<float> out((size_t) E);
+            CU(cudaMemcpy(out.data(), dy, (size_t) E * 4, cudaMemcpyDeviceToHost));
+            for (int i = 0; i < E; ++i) {
+                double cpu = 0.0;
+                for (int e = 0; e < np; ++e) cpu += (double) weights[(size_t) e] * (double) cpu_all[(size_t) e * n_tok * E + (size_t) t * E + i];
+                pmax = std::max(pmax, std::fabs(cpu - (double) out[(size_t) i]));
+            }
+        }
+        std::printf("mixed PARTIAL cpu-vs-gpu maxdiff=%.6g\n", pmax);
+        if (!(pmax < 1e-3)) ++fails;
+        cudaFree(dplan); cudaFree(dplanw); cudaFree(dx); cudaFree(dh); cudaFree(dy);
+    }
+    std::fclose(f);
+    std::printf("mixed: %s (%d failed)\n", fails ? "FAILED" : "ALL OK", fails);
+    return fails ? 1 : 0;
+}
+
 int main(int argc, char** argv) {
     cudaStream_t s;
     CU(cudaStreamCreate(&s));
     if (!gg::prepare(s)) return 1;
+    if (argc >= 3 && std::strcmp(argv[1], "--mixed") == 0) return test_mixed_cpu(argv[2], s);
     if (argc >= 2 && std::strcmp(argv[1], "--bench") == 0) {
         bench(s);
         bench_q(s);
