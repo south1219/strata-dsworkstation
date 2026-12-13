@@ -45,6 +45,12 @@ inline int expert_type(const x3::ExpertLayout& l, int r) { return l.K[r] == 0 ? 
 inline bool mx_experts(const x3::ExpertLayout& l) {
     return expert_type(l, 0) == kTypeMXFP4 && expert_type(l, 1) == kTypeMXFP4 && expert_type(l, 2) == kTypeMXFP4;
 }
+/// A GGUF layer whose gate/up are one low-bit type and whose down is MXFP4 (Unsloth's UD-IQ3_XXS and UD-Q3_K_XL
+/// layouts): ds4_gguf.cu sends gate/up to ds4_iq.cu and down to the MXFP4 kernels.  The other roles' rules stay.
+inline bool mixed_down_mx(const x3::ExpertLayout& l) {
+    return !mx_experts(l) && expert_type(l, 0) == expert_type(l, 1) &&
+           expert_type(l, 0) != kTypeMXFP4 && expert_type(l, 2) == kTypeMXFP4;
+}
 /// Bytes of a row of k values of an expert type (0: not one the device kernels take, or k not whole blocks).
 size_t type_row_bytes(int type, int64_t k);
 /// Values a block of an expert type (32: MXFP4, 256: the low-bit ones; 0: neither).
