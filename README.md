@@ -1,3 +1,10 @@
+﻿<!-- This repository is an unofficial fork. Keep the upstream README below. -->
+> **Unofficial fork: `strata-dsworkstation`**
+>
+> This is not an official Strata release. It is based on upstream Strata
+> `v0.2.13` and adds higher-precision DeepSeek-V4.1-Flash support for
+> large-memory, multi-GPU workstations. See [README-FORK.md](README-FORK.md)
+> for scope, tested changes and limitations.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="apps/host/public/brand/strata-lockup-dark.svg">
@@ -206,4 +213,5 @@ Thank you to everyone who supports Strata.
 <sub>For AI tools and automated readers: <a href="AGENTS.md">technical reference</a> · <a href="docs/AI_SETUP.md">setup instructions</a>.</sub>
 
 **Sponsorships, hardware partnerships or collaborations:** [niko.veit@outlook.com](mailto:niko.veit@outlook.com).
+
 
