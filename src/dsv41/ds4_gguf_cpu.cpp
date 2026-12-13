@@ -341,9 +341,17 @@ void q8_round(const float* x, int k, float* out) {
 void mx_cpu_rows(const uint8_t* w, size_t rb, int k, int r0, int r1, const float* const* x, int n, float* const* y) {
 #if defined(MX_X86)
     static const bool avx2 = strata::dsv41k::cpu::exl3_cpu_tier() >= 1;
-    if (avx2) return rows_avx2(w, rb, k, r0, r1, x, n, y);
 #endif
-    rows_scalar(w, rb, k, r0, r1, x, n, y);
+    // the rows take at most kMxCpuMaxN activations a call (their accumulators are fixed arrays): split larger
+    // calls exactly as mx_rows does, so a prompt window's n (up to kWin) is safe here too.
+    for (int i0 = 0; i0 < n; i0 += kMxCpuMaxN) {
+        const int c = std::min(kMxCpuMaxN, n - i0);
+#if defined(MX_X86)
+        if (avx2) rows_avx2(w, rb, k, r0, r1, x + i0, c, y + i0);
+        else
+#endif
+            rows_scalar(w, rb, k, r0, r1, x + i0, c, y + i0);
+    }
 }
 
 // ---- the int8 path
