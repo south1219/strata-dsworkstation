@@ -1,217 +1,108 @@
-﻿<!-- This repository is an unofficial fork. Keep the upstream README below. -->
-> **Unofficial fork: `strata-dsworkstation`**
->
-> This is not an official Strata release. It is based on upstream Strata
-> `v0.2.13` and adds higher-precision DeepSeek-V4.1-Flash support for
-> large-memory, multi-GPU workstations. See [README-FORK.md](README-FORK.md)
-> for scope, tested changes and limitations.
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="apps/host/public/brand/strata-lockup-dark.svg">
-    <img src="apps/host/public/brand/strata-lockup-light.svg" alt="Strata" width="340">
-  </picture>
-</p>
+# strata-dsworkstation
 
-<h3 align="center">Run powerful AI on your own computer.</h3>
-<p align="center">Chat, code and work with images, locally.</p>
+> **Unofficial fork.** This is not the official Strata project. The upstream README is preserved as [README-UPSTREAM.md](README-UPSTREAM.md); upstream code and documentation are credited under the MIT licence in [LICENSE](LICENSE).
 
-<p align="center">
-  <a href="#models">Models</a> · <a href="#install"><b>Install</b></a> ·
-  <a href="#hardware">Hardware</a> · <a href="#tools">Tools</a> ·
-  <a href="#help">Help</a> · <a href="#support-strata">Support</a>
-</p>
+[简体中文](README-FORK.zh-CN.md)
 
-<p align="center">
-  <a href="https://github.com/Niko1221/Strata/releases/latest"><img src="https://img.shields.io/github/v/release/Niko1221/Strata?label=download&color=0ab887" alt="Download Strata"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/Niko1221/Strata" alt="MIT license"></a>
-  <a href="https://github.com/sponsors/Niko1221"><img src="https://img.shields.io/badge/Sponsor-EA4AAA?logo=githubsponsors&logoColor=fff" alt="Sponsor Strata on GitHub Sponsors"></a>
-  <a href="https://buymeacoffee.com/strataengine"><img src="https://img.shields.io/badge/Buy_me_a_coffee-FFDD00?logo=buymeacoffee&logoColor=000" alt="Support Strata on Buy Me a Coffee"></a>
-</p>
+`strata-dsworkstation`, based on the official Strata 0.2.13 client and the 0.1.59 engine, adds support for Unsloth Q3 (IQ3-XXS, IQ3-S, Q3-K-XL) and Q4 (Q4-K-XL) quantized weight files of the deepseek v4.1 flash model. It is mainly aimed at users with Nvidia Ampere (30-series) GPUs, 256GB or above RAM + VRAM, who need to run higher-precision quantized weights in a CPU+GPU mixed deployment.
 
-<p align="center"><sub><b>English</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.de.md">Deutsch</a> · <a href="README.fr.md">Français</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português</a> · <a href="README.pl.md">Polski</a></sub></p>
+## Why this fork is needed
 
-**Free, open source, and yours to run.** Use Strata on your desktop or with your favorite coding tools. No account needed.
+The support for deepseek v4.1 flash models of official Strata ends after version 0.2.13 (engine 0.1.59). The last supported weight quantization levels were Unsloth and ISTA Q1 and Q2; the official 0.1.59 engine cannot directly support Q3 and higher quantization levels. This fork rewrote the engine code and added support for Unsloth Q3/Q4 quantization weight files, so that they can run in a GPU+CPU mixed deployment. In addition to the existing official support, the newly supported quantization levels are:
 
-## Models
+- `UD-Q4_K_XL`
+- `UD-Q3_K_XL`
+- `UD-IQ3_S`
+- `UD-IQ3_XXS`
 
-We recommend **ISTA-DASLab first**, then **Unsloth** and other providers, where a compatible model fits.
+## Contents and installation
 
-<details>
-<summary><img src="docs/media/models/qwen.svg" width="22" alt="" align="middle"> &nbsp;<b>Qwen3.8-Flash-Next</b></summary>
+This fork provides a compiled complete client installer. The installer contains:
 
-| Provider | Choices |
-| --- | --- |
-| **ISTA-DASLab · recommended** | Q2\_0, IQ2\_XS, IQ3\_XXS, IQ3\_S. [Coder: IQ1\_M](docs/MODELS.md#coder) for coding. |
-| **Unsloth** | UD-IQ4\_XS, UD-Q4\_K\_XL, UD-Q5\_K\_XL, UD-Q6\_K\_XL, Q8\_0 |
-| **Gyro · agentionai** | [Gyro-S, Gyro-M](https://huggingface.co/agentionai/Qwen3.8-Flash-Next-Gyro-GGUF). Lower memory use but slower. |
-| **Other options** | [Swift 1.5](docs/MODELS.md#swift-15), [NVFP4](docs/NVFP4.md), [OrcaRouter](docs/ORCA.md) |
+- `Strata-0.2.13-dsworkstation.1-windows-x64-setup.exe`: the client installer, containing host, control, node and harness.
+- `Strata-0.2.13-dsworkstation.1-engine-0.1.59.1-windows-x86_64-cuda-cuda13.zip`: the engine package, containing the engine components for running multiple quantization versions of Deepseek v4.1 flash.
 
-[Compare sizes, memory needs and compatibility](docs/MODELS.md).
+Installation:
 
-</details>
+- Run `Strata-0.2.13-dsworkstation.1-windows-x64-setup.exe`.
+- Install `Strata-0.2.13-dsworkstation.1-engine-0.1.59.1-windows-x86_64-cuda-cuda13.zip` through the client's engine-file installation flow, or place the folder in the Strata component engine directory.
+- Start Strata and select the 0.1.59.1 engine for DeepSeek models.
 
-<details>
-<summary><img src="docs/media/models/qwen.svg" width="22" alt="" align="middle"> &nbsp;<b>Qwen3.6-35B-A3B</b></summary>
+### Models
 
-**Unsloth:** UD-Q4_K_XL, UD-Q6_K_XL, Q8_0. These are the currently documented packs for this model.
+Download the weights from the model publishers (huggingface, modelscope, or a mirror) and comply with their licenses. The Release does not redistribute model weights. Once the engine and Control files are in place, the supported model weight sets can be downloaded, packed and loaded in the client.
 
-[Model guide and compatibility](docs/QWEN36.md).
+## Building from source
 
-</details>
+### Host
 
-<details>
-<summary><img src="docs/media/models/deepseek.svg" width="22" alt="" align="middle"> &nbsp;<b>DeepSeekV4.1-Flash-1017</b></summary>
-
-In the **desktop app** and the **Terminal**. What does not fit in memory is read from your SSD, so it needs a lot of free
-disk space.
-
-| Set (ISTA-DAS) | Download | Free disk needed |
-| --- | ---: | ---: |
-| 1.75 bpw | 239 GB | about 245 GB |
-| 2.00 bpw | 257 GB | about 265 GB |
-| 2.25 bpw | 274 GB | about 280 GB |
-| ISTA-DAS Coder (half of the experts removed) | 191 GB | about 197 GB |
-
-Runs on NVIDIA RTX 30, 40 and 50 series (Windows and Linux), AMD Radeon AI PRO R9700 (Linux), AMD Ryzen AI Max — Strix Halo
-(Windows), and Apple Silicon Macs with 64 GB or more ([Mac](docs/DEEPSEEK_MAC.md)). Setup downloads the files and the DeepSeek engine, then starts the model.
-
-```sh
-strata launch --family deepseek41 --model ist-das-2.00bpw --plan
+```text
+cd apps/host
+npm run typecheck
+npm run build
 ```
 
-Measured with the 2.00 bpw set on Strata 0.2.5 (Strix Halo: 0.2.7). Output is the speed of the answer, prompt is how fast Strata reads your input.
+### Desktop installer
 
-| Hardware | Output | Prompt |
-| --- | ---: | ---: |
-| RTX 5070 12 GB, 64 GB RAM | 4 to 6 tokens/s | about 110 tokens/s (4K) |
-| RTX 3060 12 GB, 46 GB RAM | 9 to 11 tokens/s | about 155 tokens/s (4K) |
-| 1x Radeon AI PRO R9700, 251 GB RAM | 21 to 25 tokens/s | 320 to 360 tokens/s (8K) |
-| 4x Radeon AI PRO R9700 | 74 to 77 tokens/s | 400 to 450 tokens/s (8K) |
-| Ryzen AI Max+ 395 (Strix Halo), 128 GB unified | 19 to 21 tokens/s (code), 11 (chat) | 87 tokens/s (4K), 125 tokens/s (8K) |
+Requires Node 24, Rust, the MSVC build tools and Tauri CLI 2.x.
 
-[Memory, disk and details](docs/DEEPSEEK41.md) · [Release notes](https://github.com/Niko1221/Strata/releases)
-
-</details>
-
-<a id="the-other-sizes"></a>
-
-Not sure what fits? [Choose a model for your computer](docs/MODELS.md#pick-by-memory).
-
-## Install
-
-<a id="option-a-the-strata-app"></a>
-
-### Desktop app
-
-**[Download Strata for Windows, Linux or Mac →](https://github.com/Niko1221/Strata/releases/latest)**
-
-Install the app, choose a model, and start chatting. There is one installer for each system. On first start the app
-downloads the engine for your graphics card. [Help with the installer](docs/INSTALL.md#the-app).
-
-<sub>Files: `Strata-0.2.13-windows-x64-setup.exe` · `Strata-0.2.13-linux-x86_64.AppImage` · `Strata-0.2.13-macos-arm64.dmg`</sub>
-
-<p align="center">
-  <img src="docs/media/app-chat.png" width="900" alt="Strata desktop app with a chat and live code preview side by side">
-  <br><sub>Chat, files and a live preview in one window.</sub>
-</p>
-
-<a id="option-b-the-terminal-one-line"></a>
-
-### Terminal app
-
-Prefer the terminal? Install Strata, then run **`strata launch`**.
-
-<details open>
-<summary><b>Install commands</b></summary>
-
-**Linux / Mac**
-
-```sh
-curl -fsSL https://github.com/Niko1221/Strata/releases/latest/download/install.sh -o install.sh && sh install.sh
+```text
+cd apps/desktop
+npm run build:ui
+node node_modules/@tauri-apps/cli/tauri.js build --bundles nsis
 ```
 
-**Windows PowerShell**
+This test used Tauri CLI 2.12.3, Rust 1.100.1 and NSIS 3.13.
 
-```powershell
-irm https://github.com/Niko1221/Strata/releases/latest/download/install.ps1 | iex
+The installer build needs the Tauri resources under `apps/desktop/src-tauri/resources`: the pinned Node runtime, the Control bundle and Harness. These are build inputs, not source. In this test build, Node, Control and Harness came from the installed client; the application shell and Host were built from this source tree. For a completely clean release build, stage these resources from source/CI again.
+
+### Control
+
+```text
+python -m compileall strata_control
 ```
 
-On Windows, open a new terminal afterwards. Then:
+### Engine
 
-```sh
-strata launch
+The engine source is in `src/`, `include/`, `cmake/` and `third_party/`. Build it with the same CUDA/Visual Studio toolchain as upstream. The tested binary is the Windows x86_64 CUDA 13 `strata-dsv41` engine.
+
+The standalone component ZIP was generated with the following commands:
+
+```text
+python packaging/package_engine.py --src <engine-folder> ^
+  --backend cuda --version 0.1.59.1 --platform windows-x86_64 ^
+  --arch sm_86 --min-driver nvidia=580.65 --variant cuda13 ^
+  --build-id udmixed1 --entrypoint strata-dsv41.exe --out <out-dir>
+python packaging/package_engine.py --verify <package-folder>
 ```
 
-Follow the prompts to download and start a model. [Terminal guide](docs/TERMINAL_LAUNCH.md).
+## Testing
 
-</details>
+This release has been tested with Unsloth UD-IQ3_XXS/IQ3-S/Q3-K-XL quantized weight files.
 
-<p align="center">
-  <img src="docs/media/terminal-monitor.png" width="900" alt="Strata terminal app showing model activity, speed, memory and recent requests">
-  <br><sub>Watch your model and hardware while it runs.</sub>
-</p>
+- Test computer: i9-10980XE/256MB DDR4 2133MHz/Nvidia Geforce RTX 3080 20GB * 4 (PCI Express 3.0 x8 interface)
 
-<a id="build-from-source"></a>
+|Model|Prefill|Decode|First-token latency inside engine|
+|---|---|---|---|
+|UD-IQ3_XXS|15.3tps|6.5tps|5.10s|
+|UD-IQ3_S|15.4tps|6.3tps|5.06s|
+|UD-Q3_K_XL|16.4tps|7.3tps|4.76s|
 
-[Build from source](docs/SOURCE_INSTALL.md) · [Docker](docs/DOCKER.md) · [Full install guide](docs/INSTALL.md)
+## Hardware compatibility
 
-<a id="what-you-need"></a>
+- Processors supporting AVX2 (Intel Core 4th gen, Intel Xeon E5 v3, AMD ZEN 1st gen and above); Atom/Pentium/Celeron may not supported.
+- Nvidia 30-series (Ampere, sm_86) GPUs. Nvidia 40-series (Ada Lovelace, sm_89) GPUs are theoretically supported but have not yet tested.
 
-## Hardware
+## Known limitations
 
-| Supported hardware | Guide |
-| --- | --- |
-| **NVIDIA GeForce RTX 20 / 30 / 40 / 50 series** | [NVIDIA setup](docs/INSTALL.md#what-you-need) |
-| **AMD Radeon RX 7700 / 7800 / 7900, RX 9060 / 9070, AI PRO R9700** | [AMD setup](docs/AMD_HIP.md) |
-| **AMD Radeon RX 6800 / 6900 · experimental** | [RX 6000 setup](docs/AMD_HIP.md#rdna2-gfx1030) |
-| **Intel Arc · Linux** | [Intel setup](docs/INTEL_ARC.md) |
-| **Apple Silicon · M1 or newer** | [Mac setup](docs/MAC.md) |
-| **AMD Ryzen AI Max · Strix Halo** | [Strix Halo setup](docs/STRIX_HALO.md) |
-| **NVIDIA DGX Spark · Linux** | [DGX Spark setup](docs/DGX_SPARK_LINUX.md) |
+- The standalone engine package declares only `sm_86`; it is not a universal CUDA build. Machines with other compute capabilities may have compatibility issues.
+- The standalone engine package is unsigned, and the engine signature verification of cliient is removed.
+- The Windows installer is unsigned and may trigger a SmartScreen warning.
 
-<a id="using-it"></a>
+## Licence and attribution
 
-## Tools
+Upstream Strata uses the MIT licence; see [LICENSE](LICENSE). Keep the upstream copyright and licence notices. Third-party components and model licences are described in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-**Claude Code · Codex CLI · OpenCode · oh-my-pi · pi.dev · Hermes Agent · OpenClaw**, and more through the OpenAI- and Anthropic-compatible APIs.
+The Windows engine package contains NVIDIA cuBLAS runtime DLLs (`cublas64_13.dll` and `cublasLt64_13.dll`). They are redistributed under the [NVIDIA CUDA Toolkit End User License Agreement](https://docs.nvidia.com/cuda/eula/index.html): section [1.1.1](https://docs.nvidia.com/cuda/eula/index.html#license-grant) grants distribution of the portions identified as distributable, and section [1.1.2](https://docs.nvidia.com/cuda/eula/index.html#distribution-requirements) sets the distribution requirements. The CUDA Supplement's [Attachment A](https://docs.nvidia.com/cuda/eula/index.html#attachment-a) lists the Windows CUDA BLAS Library files (`cublas.dll` and `cublasLt.dll`, including version-specific variants) as distributable with an application. These DLLs are included only as runtime components of the Strata engine, not as a standalone product. NVIDIA does not sponsor or endorse this fork.
 
-Run **`strata connect`** to see setup instructions for your tool. [Connection guide](docs/TERMINAL_LAUNCH.md#connect-your-apps-strata-connect).
-
-<a id="guides"></a>
-<a id="how-fast-is-it"></a>
-<a id="how-does-it-work"></a>
-<a id="something-went-wrong"></a>
-
-## Help
-
-[All guides](docs) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Report a bug](https://github.com/Niko1221/Strata/issues/new/choose) ·
-[Benchmarks](docs/COMMUNITY_BENCHMARKS.md) · [How it works](docs/HOW_IT_WORKS.md) · [Contribute](CONTRIBUTING.md)
-
-## Support Strata
-
-**Help keep local AI open to everyone.** A GitHub sponsorship or a coffee helps fund development and testing on more hardware.
-
-<a href="https://github.com/sponsors/Niko1221"><img src="https://img.shields.io/badge/Sponsor_on_GitHub-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="GitHub Sponsors: sponsor Strata" height="48"></a>
-<a href="https://buymeacoffee.com/strataengine"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee: support Strata" height="48"></a>
-
-### Loyal supporters
-
-Thank you to everyone who supports Strata.
-
-<!-- supporters:start (one line per public supporter, newest last; copy a line and change the GitHub name in all four places) -->
-<a href="https://github.com/ryan4yin"><img src="https://github.com/ryan4yin.png?size=96" width="48" height="48" alt="ryan4yin" title="ryan4yin"></a>
-<a href="https://github.com/themactep"><img src="https://github.com/themactep.png?size=96" width="48" height="48" alt="themactep" title="themactep"></a>
-<a href="https://github.com/macintog"><img src="https://github.com/macintog.png?size=96" width="48" height="48" alt="macintog" title="macintog"></a>
-<a href="https://github.com/bisonbet"><img src="https://github.com/bisonbet.png?size=96" width="48" height="48" alt="bisonbet" title="bisonbet"></a>
-<a href="https://github.com/vizv"><img src="https://github.com/vizv.png?size=96" width="48" height="48" alt="vizv" title="vizv"></a>
-<!-- supporters:end -->
-
-[MIT license](LICENSE) · [Credits and model licenses](docs/HOW_IT_WORKS.md#credits) · [Privacy](docs/SAFETY.md)
-
-<a id="option-c-let-your-ai-set-it-up"></a>
-
-<sub>For AI tools and automated readers: <a href="AGENTS.md">technical reference</a> · <a href="docs/AI_SETUP.md">setup instructions</a>.</sub>
-
-**Sponsorships, hardware partnerships or collaborations:** [niko.veit@outlook.com](mailto:niko.veit@outlook.com).
-
-
+This repository is an unofficial fork release, not an upstream pull request. Do not submit these changes as an upstream PR without first agreeing on scope with the upstream maintainers.
