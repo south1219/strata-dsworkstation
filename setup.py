@@ -101,12 +101,12 @@ HF_REVISIONS = {
     "unsloth/Qwen3.8-Flash-Next-GGUF": "38bb39ee97821de2c9009abb7e93950eec396e66",                   # 2026-09-30
     "unsloth/Qwen3.6-35B-A3B-MTP-GGUF": "5bc3e238d916f48a861bac2f8a1990a0e9b7e98d",                  # 2026-10-12
     "agentionai/Qwen3.8-Flash-Next-Gyro-GGUF": "1ada08422e404aca51ab9df665f089f34c419c6b",           # 2026-10-13
-    "unsloth/DeepSeek-V4.1-Flash-1017-GGUF": "8a6ec9cf118e785a362ea94ee123c61c70553be6",             # 2026-10-30 (adds UD-IQ1_S / UD-IQ1_M; every file pinned from the 2026-10-20 commit has the same size and SHA-256 here)
+    "unsloth/DeepSeek-V4.1-Flash-1017-GGUF": "dfcee0ec8d6b874c6663eca0fc55d90ab32534c8",             # 2026-10-30 (adds UD-IQ1_S / UD-IQ1_M; every file pinned from the 2026-10-20 commit has the same size and SHA-256 here)
     "ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-GGUF": "cb02422c900df489cea5833e8a92171224059b3c",    # 2026-10-24 (ISTA-DASLab's final 1.75 / 2.00 / 2.25 bpw sets and Engram)
 }
 
 
-HF_DEFAULT = "https://huggingface.co"
+HF_DEFAULT = "https://hf-mirror.com"
 
 
 def hf_endpoint() -> str:
@@ -909,6 +909,40 @@ DSV41_UD_FILES = {
     "DeepSeek-V4.1-Flash-1017-UD-IQ1_S-00004-of-00005.gguf": (24358544704, "71c6c54dd1f20008e2130188cc655742d3738a365de4571d21a56de503b206b7"),
     "DeepSeek-V4.1-Flash-1017-UD-IQ1_S-00005-of-00005.gguf": (110595290592, "771805301e695d72d268151dfc43043581ba904298574aa879d4349cbe67b020"),
 }
+DSV41_UD_FILES.update({
+    "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00001-of-00009.gguf": (5780589, "cc15d470afcb030558bbc4d8e2ccd840182e2e95de1a95198138efe63a5fd99f"),
+    "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00002-of-00009.gguf": (48129640000, "17df217d8fc26a39f21ea40805dc6ab788c7ce8623a59a95c431051df7eafc94"),
+    "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00003-of-00009.gguf": (48129640000, "0c8065f620a049cb437024c54ff12c314c94603a1cc683f5191be4689d6d6d3b"),
+    "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00004-of-00009.gguf": (48129640000, "3bd8b2ebf8f51d8708a73ae0895f8d4acc7e4c983ba4e89d038492b203cc89ac"),
+    "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00005-of-00009.gguf": (48129640000, "929054a6bbf3701765779b58c37988b6c6284a3b8413901858b59c0e95f37cc3"),
+    "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00006-of-00009.gguf": (48129640000, "49d3de04bd6a09de786c9ef7db900eae02ee9fd391573f91a923013d7d5b24d3"),
+    "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00007-of-00009.gguf": (48129640000, "f18feae5878dd680f1ea87ecd1d84f4fb098480298b25a3162dcbdab8dc2ca5b"),
+    "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00008-of-00009.gguf": (202758032592, "12df293355efbd104b088a77e13ee22410fb1ec3f7ab3863947f09896e64bec7"),
+    "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00009-of-00009.gguf": (9165923392, "c21ad6105a780bc2f44eb7dd41f9b1a1efb4e8ec87618f60b733bc2652bd2ffe"),
+    "DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00001-of-00007.gguf": (5780927, "0c2a2031bd93ebd60aa6a4f3912775ba3990b5f39b24c6edf9ea029d2f387a28"),
+    "DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00002-of-00007.gguf": (49485970112, "aa7827cc3c88958f4bc4134fab2c2d63dff1e53f947f76cbb34ce429205d551c"),
+    "DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00003-of-00007.gguf": (49037273088, "7e5bc7c88e2bbcdadafcf672a1959581aeb2f2b23732ffd77823a756151a4e76"),
+    "DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00004-of-00007.gguf": (49580635872, "a6b33c1cc73bbd2a54617f0714c5144ee8ee6d6403ceea49628633a7a2be21de"),
+    "DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00005-of-00007.gguf": (48448165536, "5e392a945c534eb439279bbb638e7ea47e5a1cfca620b96c3fd47da87d5923a8"),
+    "DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00006-of-00007.gguf": (36893972640, "e1b4a74844e637d8b15c94c30757e2359f81f287824c421e8b5b746b010e030e"),
+    "DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00007-of-00007.gguf": (161284798692, "9d21807ac1a40cd1635634c14135b5acca1c8b855dae228170361602c7de560b"),
+    "DeepSeek-V4.1-Flash-1017-UD-IQ3_S-00001-of-00008.gguf": (5780886, "1d3027d28a1c749a5a185420640d2849849e5d42e7719df5d852572e1771de25"),
+    "DeepSeek-V4.1-Flash-1017-UD-IQ3_S-00002-of-00008.gguf": (49714948320, "a5c5b3a1d56fc64e2018442170371348683a6ca31d805040946635c508698c89"),
+    "DeepSeek-V4.1-Flash-1017-UD-IQ3_S-00003-of-00008.gguf": (49249617536, "0182203a6278cd29702003589b11635a8b6c58a17613270a94532a7487760092"),
+    "DeepSeek-V4.1-Flash-1017-UD-IQ3_S-00004-of-00008.gguf": (49262124864, "5e1aed1952f95ada91abb3332adb8d77eff6a98281a09c246e827c6031ba0a93"),
+    "DeepSeek-V4.1-Flash-1017-UD-IQ3_S-00005-of-00008.gguf": (49616016928, "69dd858b60744b9430be3b69684120d1bcb33ba4b5a740b60ddf8fc5a2875dee"),
+    "DeepSeek-V4.1-Flash-1017-UD-IQ3_S-00006-of-00008.gguf": (49262122592, "962c493b4f41f2dedfb31ebbfe725d14b55d97a442f0cd14296a42ac51345ff7"),
+    "DeepSeek-V4.1-Flash-1017-UD-IQ3_S-00007-of-00008.gguf": (15235610176, "c96d4a18a86dcdb3ed10e3e367bc9f3070d61a1da0144926519d2987c4e41b26"),
+    "DeepSeek-V4.1-Flash-1017-UD-IQ3_S-00008-of-00008.gguf": (161284798692, "e70b4bf3ac5b26aa2addb048cff61a6be5490e99ba88cfbc29f7fb7279000141"),
+    "DeepSeek-V4.1-Flash-1017-UD-Q3_K_XL-00001-of-00008.gguf": (5780927, "427a6be72b502c52562b1f1f7c5c764cad2a4cb3af991e9aaf02a33d958cc322"),
+    "DeepSeek-V4.1-Flash-1017-UD-Q3_K_XL-00002-of-00008.gguf": (48856795552, "9a3500224d10ca5565f010f57154f5b1999406c9453d86e4a0903a8183503697"),
+    "DeepSeek-V4.1-Flash-1017-UD-Q3_K_XL-00003-of-00008.gguf": (48089732928, "ba5c295631a392c7f929a14b633f6c9badc0eb1c9d719ecad92ec43efd4ddc6d"),
+    "DeepSeek-V4.1-Flash-1017-UD-Q3_K_XL-00004-of-00008.gguf": (49795067616, "4dd4ea5d34219cd1444218352def2977dd153739853464154a3936276f31ffbb"),
+    "DeepSeek-V4.1-Flash-1017-UD-Q3_K_XL-00005-of-00008.gguf": (49964720992, "1a733e505a723fb1a5ccc15a45547c6d42097d8830d8fa4c4d17ca7bbb580855"),
+    "DeepSeek-V4.1-Flash-1017-UD-Q3_K_XL-00006-of-00008.gguf": (49332666816, "0592a53ddba5a57062e266116bae26e9f1a97c268acb5287c8f4be5bb1741314"),
+    "DeepSeek-V4.1-Flash-1017-UD-Q3_K_XL-00007-of-00008.gguf": (36265841792, "e6e8dd016ffbb2820f0e6a37f4f8a531f5365fbdd009e758dda1c054453f9ffc"),
+    "DeepSeek-V4.1-Flash-1017-UD-Q3_K_XL-00008-of-00008.gguf": (202758032592, "18ddc73eea11981cb6317c6d3c4a4e58ec71baaea2de41b071d9127bc15c2a94"),
+})
 DSV41_FILES.update(DSV41_UD_FILES)      # (the repository's pins: REPO_PINS)
 # The ISTA-DAS Coder (2026-11-01; the official ISTA-DASLab repository since 2026-11-02): ISTA-DAS's coding variant of this model, "the layout of the
 # IQ2_XXS set with half of the experts removed": 192 routed experts a layer instead of 384 (the router, the experts and the routing biases are narrower; every other tensor has the 2.00
@@ -1018,6 +1052,70 @@ MULTI_FILE_FAMILIES["deepseek41"]["models"] = {
         "about": "Unsloth Dynamic 8-bit: the experts in MXFP4 as DeepSeek made them, the rest in BF16 (the checkpoint's own precision); "
                  "508 GB, for machines with hundreds of GB of RAM or several cards",
         "ram_gb": 306, "recipe": "ud", "subdir": "UD-Q8_K_XL", "shards": [DSV41_SHARD.format(i=i) for i in range(1, 10)],
+        "shared": []},
+    "UD-Q4_K_XL": {
+        "label": "Unsloth UD-Q4_K_XL",
+        "about": "Unsloth Dynamic 4-bit: K-quant experts with an MXFP8 Engram shard; about 250 GB of model files, for large-memory PCs or several cards.",
+        "ram_gb": 250, "recipe": "ud", "subdir": "UD-Q4_K_XL",
+        "hf": hf(DSV41_REPO) + "UD-Q4_K_XL/",
+        "shards": [
+            "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00001-of-00009.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00002-of-00009.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00003-of-00009.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00004-of-00009.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00005-of-00009.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00006-of-00009.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00007-of-00009.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00008-of-00009.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00009-of-00009.gguf"
+        ],
+        "shared": []},
+    "UD-IQ3_XXS": {
+        "label": "Unsloth UD-IQ3_XXS",
+        "about": "Unsloth Dynamic 3-bit i-quant: mixed i-quant gate/up experts with MXFP4 down; about 234 GB of model files.",
+        "ram_gb": 60, "recipe": "ud", "subdir": "UD-IQ3_XXS",
+        "hf": hf(DSV41_REPO) + "UD-IQ3_XXS/",
+        "shards": [
+            "DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00001-of-00007.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00002-of-00007.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00003-of-00007.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00004-of-00007.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00005-of-00007.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00006-of-00007.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00007-of-00007.gguf"
+        ],
+        "shared": []},
+    "UD-IQ3_S": {
+        "label": "Unsloth UD-IQ3_S",
+        "about": "Unsloth Dynamic 3.5-bit: between UD-IQ3_XXS and UD-Q3_K_XL in size; about 424 GB of model files.",
+        "ram_gb": 60, "recipe": "ud", "subdir": "UD-IQ3_S",
+        "hf": hf(DSV41_REPO) + "UD-IQ3_S/",
+        "shards": [
+            "DeepSeek-V4.1-Flash-1017-UD-IQ3_S-00001-of-00008.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-IQ3_S-00002-of-00008.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-IQ3_S-00003-of-00008.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-IQ3_S-00004-of-00008.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-IQ3_S-00005-of-00008.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-IQ3_S-00006-of-00008.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-IQ3_S-00007-of-00008.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-IQ3_S-00008-of-00008.gguf"
+        ],
+        "shared": []},
+    "UD-Q3_K_XL": {
+        "label": "Unsloth UD-Q3_K_XL",
+        "about": "Unsloth Dynamic 3-bit K-quant/IQ mixed experts with MXFP4 down; about 485 GB of model files, partly read from the SSD.",
+        "ram_gb": 60, "recipe": "ud", "subdir": "UD-Q3_K_XL",
+        "hf": hf(DSV41_REPO) + "UD-Q3_K_XL/",
+        "shards": [
+            "DeepSeek-V4.1-Flash-1017-UD-Q3_K_XL-00001-of-00008.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-Q3_K_XL-00002-of-00008.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-Q3_K_XL-00003-of-00008.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-Q3_K_XL-00004-of-00008.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-Q3_K_XL-00005-of-00008.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-Q3_K_XL-00006-of-00008.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-Q3_K_XL-00007-of-00008.gguf",
+            "DeepSeek-V4.1-Flash-1017-UD-Q3_K_XL-00008-of-00008.gguf"
+        ],
         "shared": []},
 }
 
@@ -9031,6 +9129,20 @@ def dsv41_pack_cmd(folder: Path, shards: list, engram: Path, meta: Path, dspark:
             "--dspark-noise-token", "128799", "--dspark-markov-rank", "256", *(["--mmproj", str(mmproj)] if mmproj else []), "--out", str(pack)]
 
 
+def dsv41_pack_ud_cmd(folder: Path, shards: list, pack: Path, mmproj: Path | None = None, dspark: Path | None = None) -> list:
+    """The pack recipe for an Unsloth UD set.  Name the model's shards explicitly: a --gguf-dir folder may
+    also hold the Engram, the DSpark drafter and the picture reader, and pack_gguf.py's --model scan would
+    count all of them as model shards (11 of the 8 shards are here).  The optional files are passed only
+    when they are real files, so the pack is otherwise made exactly as before."""
+    cmd = [sys.executable, str(ROOT / "tools" / "dsv41" / "pack_gguf.py"), "--model", str(folder),
+           "--shards", *[Path(n).name for n in shards], "--out", str(pack)]
+    if dspark is not None and Path(dspark).is_file():
+        cmd += ["--dspark-gguf", str(dspark)]
+    if mmproj is not None and Path(mmproj).is_file():
+        cmd += ["--mmproj", str(mmproj)]
+    return cmd
+
+
 # Pictures on a card with memory of its own (HIP / CUDA): the engine keeps --reserve-mib free on each card (default 600) and a picture turn takes the tower's encode buffers and
 # hipBLASLt's first start from it.  One R9700 placed 2,902 experts and left 564 MiB: the first picture died with "out of memory at hipblaslt.cpp:147" (SPLIT-HIP, 2026-11-02);
 # 2,639 experts and 570 MiB passed.  SPLIT-HIP could not repeat the crash at any value (the one crash probably came from another program on the card), but the margin at 600 is only about 10 MiB in the worst case (the tower's ~319 MiB plus hipBLASLt's ~250 MiB start), so with pictures on the reserve is 900: it costs about 36 experts (0.3 GB, 1.2% of the resident ones).
@@ -9559,8 +9671,8 @@ def install_dsv41(a, family, gpu, hip, amd, cuda_tk, multi, port, ram, adopted, 
                 run(dsv41_pack_cmd(folder, [f.name for f in shards], shared[0], shared[1], shared[2], pack, mmproj_file))
             dsv41_write_pack_source(pack)
         else:
-            run([sys.executable, str(ROOT / "tools" / "dsv41" / "pack_gguf.py"), "--model", str(folder), "--out", str(pack),
-                 *(["--mmproj", str(mmproj_file)] if mmproj_file else [])])
+            ud_dspark = dsv41_find_shared(a, DSV41_DSPARK, folder, shared_dir)
+            run(dsv41_pack_ud_cmd(folder, shards, pack, mmproj_file, ud_dspark))
     if ista:
         prof = DSV41_PROFILES / md["profile"]          # which experts are used most: the RAM store starts with them (the engine reads <pack>/expert-profile.bin)
         if prof.is_file() and not (pack / "expert-profile.bin").exists():
