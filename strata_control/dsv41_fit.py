@@ -152,6 +152,45 @@ UMA_MEASURED_GB10 = ("an NVIDIA DGX Spark (GB10, 128 GB unified) on Linux with s
                      "chat and 20-23 once warm; a 1,700-token prompt read at 213-237 tokens a second, a 500-token one at 76")
 
 
+# Unsloth's dynamic UD sets that Strata also offers through setup.py.  The figures come from
+# `strata-dsv41 --pack-info` of the prepared packs (and the pinned shard sizes for download):
+# weights = experts + dense - Engram; the Engram stays on the SSD and is not part of fit_gb.
+# Keeping them here stops plan() from falling back to the UD-Q8_K_XL defaults for another UD model.
+UD_SETS = {
+    "UD-Q4_K_XL": {
+        "title": "Unsloth UD-Q4_K_XL", "quality": "Unsloth's 4-bit K-quant set",
+        "set_bytes": 297_900_000_000, "experts_gb": 288.8, "dense_gb": 9.1, "fit_gb": 297.9,
+        "download_bytes": 500_707_576_573, "engram_bytes": 202_758_032_592, "dspark_bytes": 7_976_914_240,
+        "ram_ok_gb": 250.0, "disk_total": 507,
+    },
+    "UD-Q8_K_XL": {
+        "title": "Unsloth UD-Q8_K_XL", "quality": "Unsloth's 8-bit set",
+        "set_bytes": 305_600_000_000, "experts_gb": 288.8, "dense_gb": 16.8, "fit_gb": 305.6,
+        "download_bytes": 508_376_763_197, "engram_bytes": 202_758_032_592, "dspark_bytes": 7_976_914_240,
+        "ram_ok_gb": 306.0, "disk_total": 514,
+    },
+    "UD-IQ3_XXS": {
+        "title": "Unsloth UD-IQ3_XXS", "quality": "Unsloth's 3-bit i-quant set",
+        "set_bytes": 242_100_000_000, "experts_gb": 224.3, "dense_gb": 17.8, "fit_gb": 242.1,
+        "download_bytes": 394_736_596_867, "engram_bytes": 110_595_290_816, "dspark_bytes": 7_976_914_240,
+        "ram_ok_gb": 60.0, "disk_total": 401,
+    },
+    "UD-IQ3_S": {
+        "title": "Unsloth UD-IQ3_S", "quality": "Unsloth's 3.5-bit set",
+        "set_bytes": 271_100_000_000, "experts_gb": 253.4, "dense_gb": 17.7, "fit_gb": 271.1,
+        "download_bytes": 423_631_019_994, "engram_bytes": 161_284_798_692, "dspark_bytes": 7_976_914_240,
+        "ram_ok_gb": 60.0, "disk_total": 430,
+    },
+    "UD-Q3_K_XL": {
+        "title": "Unsloth UD-Q3_K_XL", "quality": "Unsloth's 3-bit K-quant/IQ set",
+        "set_bytes": 291_000_000_000, "experts_gb": 271.6, "dense_gb": 19.4, "fit_gb": 291.0,
+        "download_bytes": 485_068_639_215, "engram_bytes": 202_758_032_592, "dspark_bytes": 7_976_914_240,
+        "ram_ok_gb": 60.0, "disk_total": 491,
+    },
+}
+ISTA_SETS.update(UD_SETS)
+
+
 def variant(model: str | None) -> dict | None:
     """The official-set entry for a model name (case-insensitive), None for UD-Q8_K_XL and anything else."""
     if not model:
@@ -260,6 +299,8 @@ def variant_key(model: str | None) -> str | None:
 
 def ista_download_bytes(model: str, have_engram: bool = False) -> int:
     v = variant(model)
+    if v.get("download_bytes") is not None:
+        return int(v["download_bytes"])
     return v["set_bytes"] + ISTA_DSPARK_BYTES + v.get("meta_bytes", ISTA_META_BYTES) + (0 if have_engram else ISTA_ENGRAM_BYTES)
 
 
@@ -341,17 +382,20 @@ def _plan_ista(model: str, cards: list[dict] | None, ram_gb: float | None, disk_
     expert_gb = v["experts_gb"] / n_experts
     set_gb = v["set_bytes"] / GB
     download = ista_download_bytes(model) / GB
+    engram_bytes = float(v.get("engram_bytes", ISTA_ENGRAM_BYTES))
+    dspark_bytes = float(v.get("dspark_bytes", ISTA_DSPARK_BYTES))
+    fit_gb = float(v.get("fit_gb", download - engram_bytes / GB))
     out: dict[str, Any] = {"variant": model, "cards": [], "experts_total": n_experts, "experts_in_vram": 0, "vram_experts_gb": 0.0,
                            "cpu_experts_gb": v["experts_gb"], "weights_gb": _round1(set_gb), "experts_gb": _round1(v["experts_gb"]),
-                           "dense_gb": _round1(dense_gb_v), "engram_gb": _round1(ISTA_ENGRAM_BYTES / GB), "download_gb": _round1(download),
-                           "tp": tp_for(n, keep), "args": [], "measured": measured_v, "lines": [], "warnings": [], "ram_gb": ram_gb,
+                           "dense_gb": _round1(dense_gb_v), "engram_gb": _round1(engram_bytes / GB), "download_gb": _round1(download),
+                           "fit_gb": _round1(fit_gb), "tp": tp_for(n, keep), "args": [], "measured": measured_v, "lines": [], "warnings": [], "ram_gb": ram_gb,
                            "context": context, "disk_total_gb": v["disk_total"]}
     need_disk = download + DISK_HEADROOM_GB
     out["disk_need_gb"] = _round1(need_disk)
     out["disk_ok"] = None if disk_free_gb is None else disk_free_gb >= need_disk
     lines, warns = out["lines"], out["warnings"]
-    lines.append(f"DeepSeek-V4.1-Flash, {v['title']}: a {download:.0f} GB download ({set_gb:.0f} GB of model, {ISTA_ENGRAM_BYTES / GB:.0f} GB "
-                 f"n-gram table, {ISTA_DSPARK_BYTES / GB:.0f} GB drafter). Quality: {v['quality']}.")
+    lines.append(f"DeepSeek-V4.1-Flash, {v['title']}: a {download:.0f} GB download ({set_gb:.0f} GB of model, {engram_bytes / GB:.0f} GB "
+                 f"n-gram table, {dspark_bytes / GB:.0f} GB drafter). Quality: {v['quality']}.")
     lines.append("The n-gram table stays on the SSD and is read a few rows for each word: use an NVMe drive for the model files (a slow "
                  "disk makes every word slower). The same table serves every ISTA-DAS set, so installing another one downloads it once.")
     if n == 0:
@@ -443,6 +487,9 @@ def _plan_uma(key: str, model: str, card: dict, ram_gb: float | None, disk_free_
     expert_gb = v["experts_gb"] / n_experts
     set_gb = v["set_bytes"] / GB
     download = ista_download_bytes(model) / GB
+    engram_bytes = float(v.get("engram_bytes", ISTA_ENGRAM_BYTES))
+    dspark_bytes = float(v.get("dspark_bytes", ISTA_DSPARK_BYTES))
+    fit_gb = float(v.get("fit_gb", download - engram_bytes / GB))
     room = max(0.0, total - dense_gb_v - UMA_RESERVE_GB)
     resident = min(float(v["experts_gb"]), room)
     streamed = max(0.0, float(v["experts_gb"]) - room)
@@ -454,7 +501,7 @@ def _plan_uma(key: str, model: str, card: dict, ram_gb: float | None, disk_free_
                                      "experts_gb": _round1(resident), "experts": in_mem}],
         "experts_total": n_experts, "experts_in_vram": in_mem, "vram_experts_gb": _round1(resident), "cpu_experts_gb": 0.0,
         "weights_gb": _round1(set_gb), "experts_gb": _round1(v["experts_gb"]), "dense_gb": _round1(dense_gb_v),
-        "engram_gb": _round1(ISTA_ENGRAM_BYTES / GB), "download_gb": _round1(download), "tp": 1, "args": [],
+        "engram_gb": _round1(engram_bytes / GB), "download_gb": _round1(download), "fit_gb": _round1(fit_gb), "tp": 1, "args": [],
         "measured": "" if v.get("unproven_uma") else UMA_MEASURED, "lines": [], "warnings": [], "ram_gb": ram_gb, "context": context,
         "disk_total_gb": v["disk_total"], "disk_need_gb": _round1(need_disk),
         "disk_ok": None if disk_free_gb is None else disk_free_gb >= need_disk,
@@ -463,7 +510,7 @@ def _plan_uma(key: str, model: str, card: dict, ram_gb: float | None, disk_free_
     }
     lines, warns = out["lines"], out["warnings"]
     lines.append(f"DeepSeek-V4.1-Flash, {v['title']}: a {download:.0f} GB download ({set_gb:.0f} GB of model, "
-                 f"{ISTA_ENGRAM_BYTES / GB:.0f} GB n-gram table, {ISTA_DSPARK_BYTES / GB:.0f} GB drafter). Quality: {v['quality']}.")
+                 f"{engram_bytes / GB:.0f} GB n-gram table, {dspark_bytes / GB:.0f} GB drafter). Quality: {v['quality']}.")
     lines.append("The n-gram table stays on the SSD and is read a few rows for each word: use an NVMe drive for the model files (a slow "
                  "disk makes every word slower). The same table serves every ISTA-DAS set, so installing another one downloads it once.")
     name = card.get("name") or "the built-in Radeon"
