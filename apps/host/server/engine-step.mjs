@@ -15,6 +15,24 @@ import { plainUpdateError, PHASE_TEXT } from './update-messages.mjs';
 const GB = 1e9;
 const round = (value, digits = 2) => Math.round(value * 10 ** digits) / 10 ** digits;
 
+/** The engine that can run a model here: the main Strata engine, else the separate
+ *  DeepSeek engine package. A DeepSeek-only install must count as installed. */
+export async function installedEngine(control) {
+  let main = null;
+  try { main = await control.engine(); } catch { /* the engines list below may still have one */ }
+  if (main?.usable) return { usable: true, version: main.version ?? main.engine?.version ?? null, source: 'main', engine: main?.engine ?? null };
+  let deepseek = null;
+  if (typeof control.engines === 'function') {
+    try {
+      const list = await control.engines();
+      const rows = (list?.families ?? []).filter(f => f.family === 'deepseek').flatMap(f => f.engines ?? []);
+      deepseek = rows.find(r => r.fits !== false) ?? rows[0] ?? null;
+    } catch { /* no list: treat as no engine */ }
+  }
+  if (deepseek) return { usable: true, version: deepseek.version ?? null, source: 'deepseek', engine: deepseek };
+  return { usable: false, version: null, source: null, engine: main?.engine ?? null, notice: main?.notice ?? null };
+}
+
 export const RETRY = 'Update engine';
 
 export function createEngineStep({ control, signal = null, onChange = () => {} } = {}) {
@@ -26,19 +44,19 @@ export function createEngineStep({ control, signal = null, onChange = () => {} }
     if (!control || typeof control.update !== 'function') { set({ state: 'skipped', message: 'This build has no component updater.' }); return { ...part }; }
     try {
       set({ state: 'checking', message: 'Checking the engine for this PC…' });
-      let usable = false;
-      try { usable = !!(await control.engine()).usable; } catch { /* treated as not usable */ }
-      let report = null;
-      try {
-        report = await control.updateCheck();
-      } catch (error) {
-        if (usable) { set({ state: 'skipped', message: 'The engine for this PC is installed.' }); return { ...part }; }
-        throw error;
+      const local = await installedEngine(control);
+      if (local.usable) {
+        /* The engine is already installed, in either family. A model install must not reach the update feed:
+           an offline PC would otherwise wait on a network check before a local GGUF can load. */
+        set({ state: 'current', version: local.version ?? null, percent: 100, message: 'The engine for this PC is already installed.' });
+        return { ...part };
       }
+      let report = null;
+      report = await control.updateCheck();
       const engine = report.engine ?? {};
       const wanted = engine.status === 'install' || engine.status === 'available';
       if (!wanted) {
-        if (!usable && engine.status !== 'current') throw new Error(engine.reasons?.[0] ?? 'The update feed has no engine for this PC.');
+        if (!local.usable && engine.status !== 'current') throw new Error(engine.reasons?.[0] ?? 'The update feed has no engine for this PC.');
         set({ state: 'current', version: engine.installed?.version ?? null, message: 'The engine for this PC is ready.', percent: 100 });
         return { ...part };
       }
