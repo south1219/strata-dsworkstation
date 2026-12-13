@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync,realpathSync} from 'node:fs';
+import {readFileSync,realpathSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {resourceSettings} from '../server/native-resources.mjs';
 import {markPictures,runtimeVision} from '../server/native-vision.mjs';
@@ -215,4 +215,17 @@ test('picture readiness: Qwen needs strata-vision in the engine folder, DeepSeek
  assert.deepEqual(without.map(f=>f.images),[false,true,false]);
  assert.deepEqual(withReader.map(f=>f.sizes[0].images),[true,true,false]);
  assert.equal(markPictures(null,true),null);
+});
+
+test('a DeepSeek install auto-loads its catalog id rather than family + short model',async()=>{
+ const f=nativeFixture({engineStatus:{usable:true,version:'0.1.59.1',engine:{version:'0.1.59.1'}}});try{
+  const id='deepseek-v4.1-flash-ud-iq3_s',config=`strata-${id}.json`;
+  f.catalog.families.push({family:'deepseek41',title:'DeepSeek-V4.1-Flash',images:true,sizes:[{id,model:'UD-IQ3_S',download_gb:400,ram_needed_gb:60,about:'DeepSeek',on_this_pc:'fits',installed:true}]});
+  f.installed.models.push({model:id,config,model_name:'DeepSeek V4.1',context:65536,images:'off',ready:true,kv:'int8'});
+  writeFileSync(join(f.repo,config),JSON.stringify({model:id,gpu:[0,1],args:['--max-context','65536'],vision:'off'}));
+  await f.control.refresh();
+  const job=await finishJob(f.control,f.control.operation('install',{family:'deepseek41',model:'UD-IQ3_S',loadAfter:true,contextChosen:true}).id);
+  assert.equal(job.state,'done',job.error);
+  assert.equal(f.control.state().instances[0].model,id);
+ }finally{await f.cleanup();}
 });
