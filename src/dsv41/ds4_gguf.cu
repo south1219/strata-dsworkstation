@@ -1187,6 +1187,24 @@ bool iq_args(const x3::ExpertLayout& lay, int n_embd, int n_ff, float limit, iq:
     }
     return true;
 }
+// gate/up of a layer whose down may be MXFP4: the down role is not checked here (the MXFP4 down has its own
+// kernels); gate and up must be the same low-bit type ds4_iq.cu's kernels take.
+bool iq_args_gu(const x3::ExpertLayout& lay, int n_embd, int n_ff, float limit, iq::Args& ia, const char* who) {
+    ia = iq::Args{};
+    for (int r = 0; r < 3; ++r) ia.tr[r] = lay.trellis[r];
+    ia.n_embd = n_embd;
+    ia.n_ff = n_ff;
+    ia.limit = limit;
+    ia.tg = expert_type(lay, 0);
+    ia.td = expert_type(lay, 2);
+    if (ia.tg != expert_type(lay, 1) || !iq::supported(ia.tg) || n_embd % iq::block_values(ia.tg) != 0) {
+        std::fprintf(stderr, "ds4 gguf %s: expert gate/up types %s / %s (n_embd %d) not covered\n", who,
+                     type_name(expert_type(lay, 0)), type_name(expert_type(lay, 1)), n_embd);
+        g_errors.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+    return true;
+}
 template <int NC>
 void mv_launch(int f, const BfJobs& J, int nj, int max_n, bool vec, cudaStream_t s) {
     const dim3 grid((unsigned) ((max_n + kWarps - 1) / kWarps), (unsigned) nj);
@@ -1467,7 +1485,7 @@ void moe_gate_up(const x3::MoeArgs& a, const float* x, float* h, cudaStream_t s)
     if (sc == nullptr) return;
     if (!mx_experts(a.lay)) {   // low-bit experts: ds4_iq's kernels
         iq::Args ia;
-        if (!iq_args(a.lay, a.n_embd, a.n_ff, a.limit, ia, "moe_gate_up")) return;
+        if (!iq_args_gu(a.lay, a.n_embd, a.n_ff, a.limit, ia, "moe_gate_up")) return;
         ia.plan_ptr = a.plan_ptr;
         ia.h = h;
         ia.xq = sc->xq;
@@ -1506,15 +1524,21 @@ void moe_down(const x3::MoeArgs& a, const float* h, const float* sh_out, float* 
     m.part = sc->part;
     m.hq = sc->hq;
     m.hd = sc->hd;
-    (mx_experts(a.lay) ? q8_quant : iq_act_quant)(h, (size_t) a.n_ff, a.k, a.n_ff, sc->hq, sc->hd, s);
-    if (!mx_experts(a.lay)) {   // low-bit experts: ds4_iq's down, then the same combine
-        iq::Args ia;
-        if (!iq_args(a.lay, a.n_embd, a.n_ff, a.limit, ia, "moe_down")) return;
-        ia.plan_ptr = a.plan_ptr;
-        ia.part = sc->part;
-        ia.hq = sc->hq;
-        ia.hd = sc->hd;
-        iq::down(ia, a.k, 1, s);
+    const bool mx = mx_experts(a.lay);
+    const bool mixed = mixed_down_mx(a.lay);
+    ((mx || mixed) ? q8_quant : iq_act_quant)(h, (size_t) a.n_ff, a.k, a.n_ff, sc->hq, sc->hd, s);
+    if (!mx) {
+        if (mixed) {   // gate/up were the iq path's; the down is MXFP4 (its own kernels, q8 activations)
+            launch_groups<DownK>(m, a.n_embd, a.k, 1, s);
+        } else {   // low-bit experts: ds4_iq's down, then the same combine
+            iq::Args ia;
+            if (!iq_args(a.lay, a.n_embd, a.n_ff, a.limit, ia, "moe_down")) return;
+            ia.plan_ptr = a.plan_ptr;
+            ia.part = sc->part;
+            ia.hq = sc->hq;
+            ia.hd = sc->hd;
+            iq::down(ia, a.k, 1, s);
+        }
     } else {
 #if defined(STRATA_METAL)
         // mx_down_kernel on the Metal dispatch; the launch below is the fallback
@@ -1566,9 +1590,10 @@ bool win_experts(const x3::WinArgs& a, cudaStream_t s) {
     m.hd = sc->hd;
     const int groups = a.T * a.k;   // at most (the blocks past the real count return at once)
     const bool mx = mx_experts(a.lay);
+    const bool mixed = mixed_down_mx(a.lay);
     iq::Args ia;
     if (!mx) {   // low-bit experts: ds4_iq's kernels on the same groups and scratch
-        if (!iq_args(a.lay, a.n_embd, a.n_ff, a.limit, ia, "win_experts")) return false;
+        if (!iq_args_gu(a.lay, a.n_embd, a.n_ff, a.limit, ia, "win_experts")) return false;
         ia.grp_ptr = a.grp_ptr;
         ia.grp_start = a.grp_start;
         ia.grp_ent = a.grp_ent;
@@ -1580,7 +1605,8 @@ bool win_experts(const x3::WinArgs& a, cudaStream_t s) {
         ia.hq = sc->hq;
         ia.hd = sc->hd;
     }
-    (mx_experts(a.lay) ? q8_quant : iq_act_quant)(a.x, a.x_stride, a.T, a.n_embd, sc->xq, sc->xd, s);
+    // gate/up: the low-bit path's Q8_K activations; only an all-MXFP4 layer uses the MXFP4 q8 quant here
+    (mx ? q8_quant : iq_act_quant)(a.x, a.x_stride, a.T, a.n_embd, sc->xq, sc->xd, s);
     if (mx) {
 #if defined(STRATA_METAL)
         // mx_gate_up_kernel on the Metal dispatch; the launch below is the fallback
@@ -1591,7 +1617,7 @@ bool win_experts(const x3::WinArgs& a, cudaStream_t s) {
     } else {
         iq::gate_up(ia, groups, a.T, s);
     }
-    (mx_experts(a.lay) ? q8_quant : iq_act_quant)(a.h, (size_t) a.n_ff, a.T * 8, a.n_ff, sc->hq, sc->hd, s);   // (rows of picks not on the device: unused)
+    ((mx || mixed) ? q8_quant : iq_act_quant)(a.h, (size_t) a.n_ff, a.T * 8, a.n_ff, sc->hq, sc->hd, s);   // (rows of picks not on the device: unused)
     if (mx) {
 #if defined(STRATA_METAL)
         // mx_down_kernel on the Metal dispatch; the launch below is the fallback
@@ -1599,6 +1625,8 @@ bool win_experts(const x3::WinArgs& a, cudaStream_t s) {
                                                 a.lay.trellis, a.n_embd, a.n_ff, sc->hq, sc->hd, a.part, groups))
 #endif
             launch_groups<DownK>(m, a.n_embd, groups, a.T, s);
+    } else if (mixed) {
+        launch_groups<DownK>(m, a.n_embd, groups, a.T, s);
     } else {
         iq::down(ia, groups, a.T, s);
     }
@@ -1656,6 +1684,23 @@ void set_gate_up(const x3::SetArgs& sa, const float* x, int ldx, const int* row_
     if (sa.n_exp <= 0 || sa.max_rows <= 0) return;
     if (!mx_geometry("set_gate_up", 1, sa.n_embd, sa.n_ff)) return;
     if (!mx_experts(sa.lay)) {   // low-bit experts: ds4_iq's sets
+        if (mixed_down_mx(sa.lay)) {   // gate/up through the iq sets; down is MXFP4 (set_down below)
+            if (!iq::supported(expert_type(sa.lay, 0))) {
+                fail("set_gate_up: gate/up type not covered");
+                return;
+            }
+            iq::SetArgs q = iq_set(sa);
+            q.xf = x;
+            q.idx = row_idx;
+            q.ldx = ldx;
+            q.h = h16;
+            q.ldo = ldh;
+            q.tg = expert_type(sa.lay, 0);
+            q.td = q.tg;   // gate/up h is F16; the MXFP4 down type belongs to set_down
+            if (!iq::set_gate_up(q, s)) fail("set_gate_up: not covered");
+            check("set_gate_up");
+            return;
+        }
         iq::Args ia;
         if (!iq_args(sa.lay, sa.n_embd, sa.n_ff, sa.limit, ia, "set_gate_up")) return;
         iq::SetArgs q = iq_set(sa);
@@ -1716,7 +1761,8 @@ void set_gate_up(const x3::SetArgs& sa, const float* x, int ldx, const int* row_
 void set_down(const x3::SetArgs& sa, const uint16_t* h16, int ldh, float* y, int ldy, cudaStream_t s) {
     if (sa.n_exp <= 0 || sa.max_rows <= 0) return;
     if (!mx_geometry("set_down", 1, sa.n_embd, sa.n_ff)) return;
-    if (!mx_experts(sa.lay)) {   // low-bit experts: ds4_iq's sets
+    const bool mx_down = mx_experts(sa.lay) || mixed_down_mx(sa.lay);
+    if (!mx_down) {   // low-bit experts: ds4_iq's sets
         iq::Args ia;
         if (!iq_args(sa.lay, sa.n_embd, sa.n_ff, sa.limit, ia, "set_down")) return;
         iq::SetArgs q = iq_set(sa);
