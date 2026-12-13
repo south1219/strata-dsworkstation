@@ -2415,13 +2415,19 @@ struct Model::Impl {
             off += align256(bytes) + (store_gb() > 0 ? ExpertStore::kSlack : 0);   // (the store's aligned reads spill into the gaps)
         }
         l.lay.fmt = gg::kFmtMXFP4;
-        if (!gg::mx_experts(l.lay) && (gg::expert_type(l.lay, 0) != gg::expert_type(l.lay, 1) ||
-                                       gg::expert_type(l.lay, 0) == gg::kTypeMXFP4 ||
-                                       gg::expert_type(l.lay, 2) == gg::kTypeMXFP4)) {
-            err = P + ": gate / up / down of types " + gg::type_name(l.lay.K[0]) + " / " +
-                  gg::type_name(l.lay.K[1]) + " / " + gg::type_name(l.lay.K[2]) +
-                  " (gate and up must match; MXFP4 does not mix with the others)";
-            return false;
+        {
+            const int tg = gg::expert_type(l.lay, 0), tu = gg::expert_type(l.lay, 1), td = gg::expert_type(l.lay, 2);
+            const bool low_ok = tg == tu && tg != gg::kTypeMXFP4 && td != gg::kTypeMXFP4;
+            const bool mixed_ok = gg::mixed_down_mx(l.lay);   // gate/up low-bit, down MXFP4
+            if (!gg::mx_experts(l.lay) && !low_ok && !mixed_ok) {
+                err = P + ": gate / up / down of types " + gg::type_name(l.lay.K[0]) + " / " +
+                      gg::type_name(l.lay.K[1]) + " / " + gg::type_name(l.lay.K[2]) +
+                      " (gate and up must match; only a MXFP4 down may mix with a low-bit gate/up)";
+                return false;
+            }
+            if (mixed_ok && std::getenv("DS4_MIX_CPU_ONLY") != nullptr) l.cpu_only = true;   // diagnostic
+            if (!mixed_ok && std::getenv("DS4_MIX_GPU_ONLY") != nullptr) l.cpu_only = true;  // diagnostic: mixed layers only in VRAM
+            if (l.mtp && std::getenv("DS4_MIX_GPU_ONLY") != nullptr) l.cpu_only = true;      // diagnostic: leave VRAM to the trunk's mixed layers
         }
         l.blob = off;
         // a type the device kernels do not take (none of the i-quants now: gg::type_on_device lists them): the layer stays on the CPU lane, where
@@ -2470,6 +2476,20 @@ struct Model::Impl {
     bool lane_fmt_ok(const Layer& l, std::string& why) const {
         const int E = g.dim, FF = g.ff;
         if (gg::mx_experts(l.lay)) return true;   // (cpu_experts_mx's own kernels)
+        if (gg::mixed_down_mx(l.lay)) {   // gate/up through iq rows, down through the MXFP4 rows
+            if (FF % 32 != 0) {
+                why = "the MXFP4 down's hidden width is not a multiple of 32";
+                return false;
+            }
+            gg::IqCpu fm;
+            if (!gg::iq_cpu_fmt(gg::expert_type(l.lay, 0), gg::expert_type(l.lay, 0), E, FF, fm, why)) return false;
+            const size_t row = (size_t) E * 4;
+            if (fm.act_bytes > row || fm.h_bytes > row) {
+                why = "activation rows too large";
+                return false;
+            }
+            return true;
+        }
         gg::IqCpu fm;
         if (!gg::iq_cpu_fmt(gg::expert_type(l.lay, 0), gg::expert_type(l.lay, 2), E, FF, fm, why)) return false;
         const size_t row = (size_t) E * 4;
@@ -4964,6 +4984,8 @@ struct Model::Impl {
     // over the chunk's rows, in pieces of at most C rows, each added into acc in pick order
     bool run_set(Dev& d, Chunk& c, const Layer& l, const uint8_t* wbase, int wb0, size_t stride, const int* d_bounds,
                  const int* b, int i0, int i1, int T, std::string& err) {
+        if (std::getenv("DS4_PATHDBG") != nullptr && l.il < 3)
+            std::fprintf(stderr, "PATHDBG run_set layer=0 i0=%d i1=%d T=%d\n", i0, i1, T);
         const int D = g.dim, FF = l.ffn;
         while (i0 < i1) {
             int j = i0 + 1;
@@ -5058,6 +5080,13 @@ struct Model::Impl {
                                             wbase < c.ring + (size_t) c.ring_n * c.ring_stride) ? 1 : 0, max_rows};
                     std::fwrite(hdr, 8, 6, dump_y);
                     std::fwrite(bb.data(), 4, bb.size(), dump_y);
+                    {
+                        std::vector<int> rt((size_t) nrows), ri((size_t) nrows);
+                        CK(cudaMemcpy(rt.data(), c.row_tok + a, (size_t) nrows * 4, cudaMemcpyDeviceToHost));
+                        CK(cudaMemcpy(ri.data(), c.ridx + a, (size_t) nrows * 4, cudaMemcpyDeviceToHost));
+                        std::fwrite(rt.data(), 4, rt.size(), dump_y);
+                        std::fwrite(ri.data(), 4, ri.size(), dump_y);
+                    }
                     std::fwrite(hv.data(), 2, hv.size(), dump_y);
                     std::fwrite(yv.data(), 4, yv.size(), dump_y);
                     std::fflush(dump_y);
@@ -7995,6 +8024,7 @@ struct Model::Impl {
     // number of entries take it, and each job its band of h straight into the down's int8 input.
     // (ord: the order the entries are computed in - their slots, so the sums, stay the same; null: as they are)
     void cpu_experts_mx(const Layer& l, const float* x, const std::vector<Ent>& ents, size_t ldx, const int* ord) {
+        if (gg::mixed_down_mx(l.lay)) return cpu_experts_mixed(l, x, ents, ldx, ord);
         if (!gg::mx_experts(l.lay)) return cpu_experts_iq(l, x, ents, ldx, ord);
         constexpr int RB = 64;   // rows a job (whole blocks of h: RB % 32 == 0)
         const int E = g.dim, FF = g.ff, FFh = FF / NH, Eh = E / NH;
@@ -8038,9 +8068,9 @@ struct Model::Impl {
             f[X] = [&, X](int j) {
                 const Ent& en = ents[(size_t) (ord != nullptr ? ord[j / GB] : j / GB)];
                 const int r0 = X * FFh + (j % GB) * RB, r1 = std::min(X * FFh + FFh, r0 + RB);
-                const void* ap[gg::kMxCpuMaxN];
-                float yg[gg::kMxCpuMaxN][RB], yu[gg::kMxCpuMaxN][RB];
-                float *gp[gg::kMxCpuMaxN], *up[gg::kMxCpuMaxN];
+                const void* ap[kEntMax];
+                float yg[kEntMax][RB], yu[kEntMax][RB];
+                float *gp[kEntMax], *up[kEntMax];
                 for (int i = 0; i < en.n; ++i) {
                     ap[i] = x_act(en, i);
                     gp[i] = yg[i];
@@ -8071,8 +8101,8 @@ struct Model::Impl {
             f[X] = [&, X](int j) {
                 const Ent& en = ents[(size_t) (ord != nullptr ? ord[j / DB] : j / DB)];
                 const int r0 = X * Eh + (j % DB) * RB, r1 = std::min(X * Eh + Eh, r0 + RB);
-                const void* ap[gg::kMxCpuMaxN];
-                float* yp[gg::kMxCpuMaxN];
+                const void* ap[kEntMax];
+                float* yp[kEntMax];
                 for (int i = 0; i < en.n; ++i) {
                     ap[i] = hq + (size_t) (en.slot0 + i) * ha;
                     yp[i] = c_yd.data() + (size_t) (en.slot0 + i) * E + r0;
@@ -8288,6 +8318,323 @@ struct Model::Impl {
                 acc[0] += tq1 - tp0; acc[1] += tr1 - tq1; acc[2] += tq2 - tr1; acc[3] += te - tq2; acc[4] += 1; acc[5] += ne;
                 if (((long long) acc[4]) % 1000 == 0)
                     std::fprintf(stderr, "ds4 prof CPU lane (IQ rows) per call: n %.0f, entries/call %.2f, prep %.3f ms, gate+up %.3f ms, h-quant %.3f ms, down %.3f ms\n", acc[4], acc[5] / acc[4], acc[0] / acc[4], acc[1] / acc[4], acc[2] / acc[4], acc[3] / acc[4]);
+            }
+        }
+    }
+
+    // gate/up in the low-bit (iq) rows, down in the MXFP4 rows: UD-IQ3_XXS / UD-Q3_K_XL's mixed layers.  The gate/up
+    // half is cpu_experts_iq's; each token's h is rounded to the device's MXFP4 activation (q8 per 32 values) and the
+    // down rows are gg::mx_rows, so the CPU lane's numbers match the device's up to the order of the block sums.
+    void cpu_experts_mixed(const Layer& l, const float* x, const std::vector<Ent>& ents, size_t ldx, const int* ord) {
+        if (std::getenv("DS4_PATHDBG") != nullptr && l.il < 3)
+            std::fprintf(stderr, "PATHDBG cpu_experts_mixed layer=0 ne=%zu\n", ents.size());
+        constexpr int RB = 64;   // rows a job
+        const int E = g.dim, FF = g.ff, FFh = FF / NH, Eh = E / NH;
+        const int GB = (FFh + RB - 1) / RB, DB = (Eh + RB - 1) / RB, ne = (int) ents.size();
+        const int tg = gg::expert_type(l.lay, 0);
+        gg::IqCpu fm;
+        std::string ferr;
+        if (!gg::iq_cpu_fmt(tg, tg, E, FF, fm, ferr) || fm.act_bytes > (size_t) E * 4 || fm.h_bytes > (size_t) E * 4) {
+            std::fprintf(stderr, "ds4: layer %d's CPU-lane mixed experts: %s (cannot compute them; aborting)\n", l.il,
+                         ferr.empty() ? "activation rows too large" : ferr.c_str());
+            std::fflush(stderr);
+            std::abort();
+        }
+        const float lim = g.lim;
+        const bool stage_check = std::getenv("DS4_MIX_STAGE_CHECK") != nullptr;
+        if (stage_check) {
+            std::fill(c_xhd.begin(), c_xhd.end(), std::numeric_limits<float>::quiet_NaN());
+            std::fill(c_yd.begin(), c_yd.end(), std::numeric_limits<float>::quiet_NaN());
+        }
+        {   // (as cpu_experts_iq: the cold reads of the call's matrices in parallel)
+            std::vector<std::pair<const void*, size_t>> want;
+            for (const Ent& en : ents)
+                if (!store && (l.ram.empty() || l.ram[(size_t) en.e] < 0))
+                    for (int r = 0; r < 3; ++r) want.push_back({mx_mat(l, en.e, r), mx_part_bytes(l, r)});
+            os::prefetch(want);
+        }
+        uint8_t* aq = (uint8_t*) c_xh.data();
+        auto x_act = [&](const Ent& en, int i) -> uint8_t* {
+            const int t = en.tok[i];
+            return aq + (size_t) (t < kWin ? t : kWin + en.slot0 + i) * E * 4;
+        };
+        {
+            bool done[kWin] = {};
+            for (const Ent& en : ents)
+                for (int i = 0; i < en.n; ++i) {
+                    const int t = en.tok[i];
+                    if (t < kWin && done[t]) continue;
+                    if (t < kWin) done[t] = true;
+                    gg::iq_cpu_quant(fm.gu_act, x + (size_t) t * ldx, E, x_act(en, i));
+                }
+        }
+        std::function<void(int)> f[4];
+        for (int X = 0; X < NH; ++X)
+            f[X] = [&, X](int j) {
+                const Ent& en = ents[(size_t) (ord != nullptr ? ord[j / GB] : j / GB)];
+                const int r0 = X * FFh + (j % GB) * RB, r1 = std::min(X * FFh + FFh, r0 + RB);
+                const void* ap[kEntMax];
+                float* hp[kEntMax];
+                for (int i = 0; i < en.n; ++i) {
+                    ap[i] = x_act(en, i);
+                    hp[i] = c_xhd.data() + (size_t) (en.slot0 + i) * FF + (size_t) X * FFh;
+                }
+                gg::iq_cpu_gate_up(fm, mx_part_ptr(l, en.e, 0, X), mx_part_ptr(l, en.e, 1, X), ap, en.n, hp,
+                                   r0 - X * FFh, r1 - X * FFh, lim);
+            };
+        run_nodes(ne * GB, f);
+        if (stage_check) {
+            long nan = 0, n = 0;
+            for (const Ent& en : ents)
+                for (int i = 0; i < en.n; ++i)
+                    for (int r = 0; r < FF; ++r, ++n)
+                        if (!std::isfinite(c_xhd[(size_t) (en.slot0 + i) * FF + r])) ++nan;
+            std::fprintf(stderr, "STAGE layer=%d gateup h_nan=%ld/%ld\n", l.il, nan, n);
+        }
+        {
+            const char* dp = std::getenv("DS4_MIX_DUMP_PREFIX");
+            static bool dumped_h = false;
+            if (dp != nullptr && l.il == 0 && !dumped_h) {
+                dumped_h = true;
+                std::string path = std::string(dp) + ".cpu_h.bin";
+                if (std::FILE* fh = std::fopen(path.c_str(), "wb")) {
+                    const int64_t hdr[2] = {ne, FF};
+                    std::fwrite(hdr, 8, 2, fh);
+                    for (const Ent& en : ents)
+                        for (int i = 0; i < en.n; ++i) {
+                            const int64_t meta[2] = {en.e, en.tok[i]};
+                            std::fwrite(meta, 8, 2, fh);
+                            std::fwrite(c_xhd.data() + (size_t) (en.slot0 + i) * FF, 4, (size_t) FF, fh);
+                        }
+                    std::fclose(fh);
+                }
+            }
+        }
+        // h -> the MXFP4 activation rows (one a token slot, as the device's q8_quant rounds it)
+        const size_t ha = gg::mx_act_bytes(FF);
+        std::vector<uint8_t> mxact((size_t) kSlots * ha);
+        if (stage_check) {
+            std::fill(mxact.begin(), mxact.end(), (uint8_t) 0xAA);
+        }
+        static const bool scalar_quant = std::getenv("DS4_MIX_CPU_SCALAR") != nullptr;   // diagnostic
+        for (const Ent& en : ents)
+            for (int i = 0; i < en.n; ++i) {
+                if (scalar_quant)
+                    gg::mx_quant_blocks_scalar(c_xhd.data() + (size_t) (en.slot0 + i) * FF, 0, FF / 32,
+                                               mxact.data() + (size_t) (en.slot0 + i) * ha, FF);
+                else
+                    gg::mx_quant(c_xhd.data() + (size_t) (en.slot0 + i) * FF, FF,
+                                 mxact.data() + (size_t) (en.slot0 + i) * ha);
+            }
+        if (stage_check) {
+            long untouched = 0, n = 0;
+            for (const Ent& en : ents)
+                for (int i = 0; i < en.n; ++i, ++n) {
+                    const uint8_t* p = mxact.data() + (size_t) (en.slot0 + i) * ha;
+                    bool all = true;
+                    for (size_t b = 0; b < ha; ++b) all = all && p[b] == 0xAA;
+                    if (all) ++untouched;
+                }
+            std::fprintf(stderr, "STAGE layer=%d quant mx_untouched=%ld/%ld\n", l.il, untouched, n);
+        }
+        const size_t dr = gg::mx_row_bytes(FF);
+        static const bool f32_down = std::getenv("DS4_MIX_CPU_F32") != nullptr;   // diagnostic: F32 activations
+        std::atomic<int> down_jobs{0};
+        float* const ybase = c_yd.data();
+        const size_t ycap = c_yd.size();
+        if (stage_check)
+            std::fprintf(stderr, "STAGE layer=%d down setup DB=%d ne=%d NH=%d Eh=%d RB=%d\n", l.il, DB, ne, NH, Eh, RB);
+        for (int X = 0; X < NH; ++X)
+            f[X] = [&, X](int j) {
+                int jobk = -1;
+                if (stage_check) {
+                    jobk = down_jobs.fetch_add(1);
+                    if (jobk == 0) std::fprintf(stderr, "STAGE layer=%d down job0 en.n=%d r0j=%d r1j=%d\n", l.il, ents[(size_t) (ord != nullptr ? ord[j / DB] : j / DB)].n, (j % DB) * RB, (j % DB) * RB + RB);
+                }
+                const Ent& en = ents[(size_t) (ord != nullptr ? ord[j / DB] : j / DB)];
+                const int r0 = X * Eh + (j % DB) * RB, r1 = std::min(X * Eh + Eh, r0 + RB);
+                const void* ap[kEntMax];
+                float* yp[kEntMax];
+                for (int i = 0; i < en.n; ++i) {
+                    ap[i] = mxact.data() + (size_t) (en.slot0 + i) * ha;
+                    yp[i] = c_yd.data() + (size_t) (en.slot0 + i) * E + r0;
+                }
+                if (stage_check && jobk == 0) {
+                    yp[0][0] = 123.0f;
+                    const uint8_t* a = (const uint8_t*) ap[0];
+                    std::fprintf(stderr, "STAGE layer=%d down pre h0=%g h1=%g act=%02x%02x%02x%02x yoff=%td y=%g\n", l.il,
+                                 (double) c_xhd[(size_t) en.slot0 * FF], (double) c_xhd[(size_t) en.slot0 * FF + 1],
+                                 a[0], a[1], a[2], a[3], yp[0] - c_yd.data(), (double) yp[0][0]);
+                }
+                if (f32_down) {
+                    const float* hp[kEntMax];
+                    for (int i = 0; i < en.n; ++i) hp[i] = c_xhd.data() + (size_t) (en.slot0 + i) * FF;
+                    gg::mx_cpu_rows(mx_part_ptr(l, en.e, 2, X), dr, FF, r0 - X * Eh, r1 - X * Eh, hp, en.n, yp);
+                } else {
+                    gg::mx_rows(mx_part_ptr(l, en.e, 2, X), dr, FF, r0 - X * Eh, r1 - X * Eh, ap, en.n, yp);
+                }
+                if (stage_check && jobk == 0) {
+                    const uint8_t* w = mx_part_ptr(l, en.e, 2, X);
+                    const uint8_t* wf = mx_mat(l, en.e, 2);
+                    std::fprintf(stderr, "STAGE layer=%d down job0 e=%d y0=%g w=%02x%02x%02x%02x file=%02x%02x%02x%02x r0=%d r1=%d n=%d\n", l.il,
+                                 en.e, (double) yp[0][0], w[0], w[1], w[2], w[3], wf[0], wf[1], wf[2], wf[3], r0 - X * Eh, r1 - X * Eh, en.n);
+                }
+            };
+        run_nodes(ne * DB, f);
+        if (stage_check)
+            std::fprintf(stderr, "STAGE layer=%d down jobs=%d expected=%d yptr_same=%d ycap=%zu\n", l.il,
+                         down_jobs.load(), ne * DB, (int) (c_yd.data() == ybase), ycap);
+        if (stage_check) {
+            long nan = 0, n = 0;
+            for (const Ent& en : ents)
+                for (int i = 0; i < en.n; ++i)
+                    for (int r = 0; r < E; ++r, ++n)
+                        if (!std::isfinite(c_yd[(size_t) (en.slot0 + i) * E + r])) ++nan;
+            std::fprintf(stderr, "STAGE layer=%d down y_nan=%ld/%ld\n", l.il, nan, n);
+        }
+        {
+            const char* dp = std::getenv("DS4_MIX_DUMP_PREFIX");
+            static bool dumped_y = false;
+            if (dp != nullptr && l.il == 0 && !dumped_y) {
+                dumped_y = true;
+                std::string path = std::string(dp) + ".cpu_y.bin";
+                if (std::FILE* fy = std::fopen(path.c_str(), "wb")) {
+                    const int64_t hdr[2] = {ne, E};
+                    std::fwrite(hdr, 8, 2, fy);
+                    for (const Ent& en : ents)
+                        for (int i = 0; i < en.n; ++i) {
+                            const int64_t meta[2] = {en.e, en.tok[i]};
+                            std::fwrite(meta, 8, 2, fy);
+                            std::fwrite(c_yd.data() + (size_t) (en.slot0 + i) * E, 4, (size_t) E, fy);
+                        }
+                    std::fclose(fy);
+                }
+            }
+        }
+        static bool mix_checked[256] = {};
+        const int tg_check = gg::expert_type(l.lay, 0);
+        if (std::getenv("DS4_MIX_CHECK") != nullptr && !mix_checked[tg_check & 255] && !ents.empty()) {
+            mix_checked[tg_check & 255] = true;
+            const Ent& en = ents[0];
+            const int sl = en.slot0, E = g.dim, FF = g.ff;
+            const int tg = gg::expert_type(l.lay, 0);
+            const uint8_t* gate = mx_part_ptr(l, en.e, 0, 0);
+            const uint8_t* up = mx_part_ptr(l, en.e, 1, 0);
+            const size_t gr = gg::type_row_bytes(tg, E);
+            const float* xrow = x + (size_t) en.tok[0] * ldx;
+            std::vector<uint16_t> wr(E);
+            double hmax = 0.0;
+            for (int r = 0; r < FF; ++r) {
+                double gs = 0.0, us = 0.0;
+                if (!gg::gg_row_to_bf16(tg, gate + (size_t) r * gr, E, wr.data())) break;
+                for (int i = 0; i < E; ++i) {
+                    uint32_t u = (uint32_t) wr[(size_t) i] << 16;
+                    float w; std::memcpy(&w, &u, 4);
+                    gs += (double) xrow[i] * w;
+                }
+                if (!gg::gg_row_to_bf16(tg, up + (size_t) r * gr, E, wr.data())) break;
+                for (int i = 0; i < E; ++i) {
+                    uint32_t u = (uint32_t) wr[(size_t) i] << 16;
+                    float w; std::memcpy(&w, &u, 4);
+                    us += (double) xrow[i] * w;
+                }
+                double gv = gs, uv = us;
+                if (g.lim > 0.0f) { gv = std::min(gv, (double) g.lim); uv = std::min(std::max(uv, -(double) g.lim), (double) g.lim); }
+                const double hv = gv / (1.0 + std::exp(-gv)) * uv;
+                hmax = std::max(hmax, std::fabs(hv - (double) c_xhd[(size_t) sl * FF + r]));
+            }
+            std::vector<float> yref((size_t) E);
+            const float* hp[1] = {c_xhd.data() + (size_t) sl * FF};
+            float* yp[1] = {yref.data()};
+            const size_t dr = gg::mx_row_bytes(FF);
+            gg::mx_cpu_rows(mx_part_ptr(l, en.e, 2, 0), dr, FF, 0, E, hp, 1, yp);
+            double ymax = 0.0, yrel = 0.0;
+            for (int r = 0; r < E; ++r) {
+                const double d = std::fabs((double) c_yd[(size_t) sl * E + r] - (double) yref[(size_t) r]);
+                ymax = std::max(ymax, d);
+                yrel = std::max(yrel, d / (std::fabs((double) yref[(size_t) r]) + 1e-9));
+            }
+            std::fprintf(stderr, "MIXCHECK layer=%d e=%d n=%d tg=%d hmax=%.6g ymax=%.6g yrel=%.6g\n",
+                         l.il, en.e, en.n, tg, hmax, ymax, yrel);
+            {
+                auto first8 = [](const uint8_t* p) {
+                    char s[32];
+                    std::snprintf(s, sizeof s, "%02x%02x%02x%02x%02x%02x%02x%02x",
+                                  p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
+                    return std::string(s);
+                };
+                std::fprintf(stderr, "MIXPTR layer=%d e=%d gate=%s up=%s down=%s\n", l.il, en.e,
+                             first8(gate).c_str(), first8(up).c_str(), first8(mx_part_ptr(l, en.e, 2, 0)).c_str());
+            }
+            // how much of the down difference is the activation's own int8 rounding?
+            const uint8_t* act = mxact.data() + (size_t) sl * ha;
+            double qmax = 0.0, qrel = 0.0, hscale = 0.0, y2 = 0.0, yr2 = 0.0;
+            for (int r = 0; r < FF; ++r) hscale = std::max(hscale, std::fabs((double) c_xhd[(size_t) sl * FF + r]));
+            for (int b = 0; b < FF / 32; ++b) {
+                const double sc = gg::mx_act_scale(act, FF, b);
+                for (int j = 0; j < 32; ++j) {
+                    const int q = gg::mx_act_value(act, b, j);
+                    const double xd = (double) q * sc;
+                    const double xh = (double) c_xhd[(size_t) sl * FF + (size_t) b * 32 + j];
+                    const double d = std::fabs(xd - xh);
+                    qmax = std::max(qmax, d);
+                    qrel = std::max(qrel, d / (std::fabs(xh) + 1e-9));
+                }
+            }
+            for (int r = 0; r < E; ++r) {
+                const double d = (double) c_yd[(size_t) sl * E + r] - (double) yref[(size_t) r];
+                y2 += d * d;
+                yr2 += (double) yref[(size_t) r] * (double) yref[(size_t) r];
+            }
+            std::fprintf(stderr, "MIXCHECK2 layer=%d e=%d tg=%d hscale=%.6g qmax=%.6g qrel=%.6g yl2rel=%.6g\n",
+                         l.il, en.e, tg, hscale, qmax, qrel, std::sqrt(y2 / (yr2 + 1e-30)));
+        }
+        static bool all_checked[256] = {};
+        bool any_multi = false;
+        for (const Ent& en : ents)
+            if (en.n > 1) any_multi = true;
+        if (std::getenv("DS4_MIX_ALL") != nullptr && !all_checked[l.il & 255] && any_multi) {
+            all_checked[l.il & 255] = true;
+            const int Eall = g.dim, FFall = g.ff;
+            const int tgall = gg::expert_type(l.lay, 0);
+            const size_t grall = gg::type_row_bytes(tgall, Eall);
+            std::vector<uint16_t> wrall(Eall);
+            for (const Ent& en : ents) {
+                const int sl = en.slot0;
+                if (sl < 0 || sl + en.n > kSlots)
+                    std::fprintf(stderr, "MIXALL layer=%d e=%d SLOT-OVER slot0=%d n=%d kSlots=%d\n", l.il, en.e, sl, en.n, kSlots);
+                double hmax = 0.0, ymax = 0.0;
+                bool ok = true;
+                const uint8_t* gate = mx_part_ptr(l, en.e, 0, 0);
+                const uint8_t* up = mx_part_ptr(l, en.e, 1, 0);
+                for (int ti = 0; ti < en.n && ok; ++ti) {
+                    const float* xrow = x + (size_t) en.tok[ti] * ldx;
+                    for (int r = 0; r < FFall && ok; ++r) {
+                        double gs = 0.0, us = 0.0;
+                        if (!gg::gg_row_to_bf16(tgall, gate + (size_t) r * grall, Eall, wrall.data())) { ok = false; break; }
+                        for (int i = 0; i < Eall; ++i) {
+                            uint32_t u = (uint32_t) wrall[(size_t) i] << 16; float w; std::memcpy(&w, &u, 4);
+                            gs += (double) xrow[i] * w;
+                        }
+                        if (!gg::gg_row_to_bf16(tgall, up + (size_t) r * grall, Eall, wrall.data())) { ok = false; break; }
+                        for (int i = 0; i < Eall; ++i) {
+                            uint32_t u = (uint32_t) wrall[(size_t) i] << 16; float w; std::memcpy(&w, &u, 4);
+                            us += (double) xrow[i] * w;
+                        }
+                        double gv = gs, uv = us;
+                        if (g.lim > 0.0f) { gv = std::min(gv, (double) g.lim); uv = std::min(std::max(uv, -(double) g.lim), (double) g.lim); }
+                        const double hv = gv / (1.0 + std::exp(-gv)) * uv;
+                        hmax = std::max(hmax, std::fabs(hv - (double) c_xhd[(size_t) (sl + ti) * FFall + r]));
+                    }
+                    std::vector<float> yref((size_t) Eall);
+                    const float* hp[1] = {c_xhd.data() + (size_t) (sl + ti) * FFall};
+                    float* yp[1] = {yref.data()};
+                    gg::mx_cpu_rows(mx_part_ptr(l, en.e, 2, 0), gg::mx_row_bytes(FFall), FFall, 0, Eall, hp, 1, yp);
+                    for (int r = 0; r < Eall; ++r)
+                        ymax = std::max(ymax, std::fabs((double) c_yd[(size_t) (sl + ti) * Eall + r] - (double) yref[(size_t) r]));
+                }
+                std::fprintf(stderr, "MIXALL layer=%d e=%d n=%d slot0=%d hmax=%.6g ymax=%.6g%s\n",
+                             l.il, en.e, en.n, sl, hmax, ymax, ok ? "" : " DECODE-FAIL");
             }
         }
     }
@@ -14238,9 +14585,42 @@ struct Model::Impl {
                 wa.n_embd = D;
                 wa.n_ff = FF;
                 wa.limit = g.lim;
+                if (std::getenv("DS4_PATHDBG") != nullptr && l.il < 3)
+                    std::fprintf(stderr, "PATHDBG win_experts layer=0 T=%d\n", T);
                 if (!(lay.fmt == gg::kFmtMXFP4 ? gg::win_experts(wa, s) : x3::win_experts(wa, s))) {
                     err = "exl3 win_experts failed";
                     return false;
+                }
+                if (const char* dp = std::getenv("DS4_WIN_DUMP_PREFIX"); dp != nullptr && l.il == 0) {
+                    static bool dumped = false;
+                    if (!dumped) {
+                        dumped = true;
+                        const size_t hcl = (size_t) T * 8 * FF, ecl = (size_t) T * 8 * D, mcl = (size_t) T * D;
+                        std::vector<float> hv(hcl), ev(ecl), mv(mcl);
+                        std::vector<int> ri((size_t) T * kPicks);
+                        std::vector<float> rw((size_t) T * kPicks);
+                        CK(cudaMemcpyAsync(hv.data(), d.xg, hcl * 4, cudaMemcpyDeviceToHost, s));
+                        CK(cudaMemcpyAsync(ev.data(), d.ed, ecl * 4, cudaMemcpyDeviceToHost, s));
+                        CK(cudaMemcpyAsync(mv.data(), d.moe_out, mcl * 4, cudaMemcpyDeviceToHost, s));
+                        CK(cudaMemcpyAsync(ri.data(), d.ridx, ri.size() * 4, cudaMemcpyDeviceToHost, s));
+                        CK(cudaMemcpyAsync(rw.data(), d.rw, rw.size() * 4, cudaMemcpyDeviceToHost, s));
+                        CK(cudaStreamSynchronize(s));
+                        auto put = [&](const char* suffix, const void* p, size_t bytes) {
+                            std::string path = std::string(dp) + suffix;
+                            if (std::FILE* f = std::fopen(path.c_str(), "wb")) { std::fwrite(p, 1, bytes, f); std::fclose(f); }
+                        };
+                        const int64_t hdr[3] = {T, 8, FF};
+                        std::string hp = std::string(dp) + ".h.bin";
+                        if (std::FILE* f = std::fopen(hp.c_str(), "wb")) { std::fwrite(hdr, 8, 3, f); std::fwrite(hv.data(), 4, hv.size(), f); std::fclose(f); }
+                        const int64_t yhdr[3] = {T, 8, D};
+                        std::string yp = std::string(dp) + ".y.bin";
+                        if (std::FILE* f = std::fopen(yp.c_str(), "wb")) { std::fwrite(yhdr, 8, 3, f); std::fwrite(ev.data(), 4, ev.size(), f); std::fclose(f); }
+                        const int64_t mhdr[2] = {T, D};
+                        std::string mp = std::string(dp) + ".moe.bin";
+                        if (std::FILE* f = std::fopen(mp.c_str(), "wb")) { std::fwrite(mhdr, 8, 2, f); std::fwrite(mv.data(), 4, mv.size(), f); std::fclose(f); }
+                        put(".route.bin", ri.data(), ri.size() * 4);
+                        put(".rw.bin", rw.data(), rw.size() * 4);
+                    }
                 }
             }
             if (lead) st.experts += (int64_t) T * l.k_exp;
@@ -14374,6 +14754,8 @@ struct Model::Impl {
 #if defined(STRATA_METAL)
         if (T == 1) lookahead_prefetch(l, d.ev2, la_n, ents);
 #endif
+        if (std::getenv("DS4_PATHDBG") != nullptr && l.il < 3)
+            std::fprintf(stderr, "PATHDBG moe layer=0 T=%d nrows=%d ents=%zu\n", T, nrows, ents.size());
         if (nrows > 0) {
             gather_rows(d.x, ga, nrows, D, d.xe, s);
             dump_sub(d, "xe", l.il, p0, nrows, d.xe, (size_t) nrows * D * 4);
@@ -14397,6 +14779,33 @@ struct Model::Impl {
                               vn[i], g.ff, D);
             if (!mv_n(d, j, nj, err)) return false;
             dump_sub(d, "ed", l.il, p0, nrows, d.ed, (size_t) nrows * D * 4);
+            if (const char* dp = std::getenv("DS4_MIX_DUMP_PREFIX"); dp != nullptr && l.il == 0) {
+                static bool dumped_gpu = false;
+                if (!dumped_gpu) {
+                    dumped_gpu = true;
+                    std::vector<float> hh((size_t) nrows * g.ff), ed((size_t) nrows * D);
+                    CK(cudaMemcpyAsync(hh.data(), d.xhh, hh.size() * 4, cudaMemcpyDeviceToHost, s));
+                    CK(cudaMemcpyAsync(ed.data(), d.ed, ed.size() * 4, cudaMemcpyDeviceToHost, s));
+                    CK(cudaStreamSynchronize(s));
+                    for (int which = 0; which < 2; ++which) {
+                        const std::string path = std::string(dp) + (which ? ".gpu_y.bin" : ".gpu_h.bin");
+                        if (std::FILE* f = std::fopen(path.c_str(), "wb")) {
+                            const int64_t hdr[2] = {nrows, which ? D : g.ff};
+                            std::fwrite(hdr, 8, 2, f);
+                            for (int row = 0; row < nrows; ++row) {
+                                const int tok = ga.src[row];
+                                int j = 0;
+                                while (j < cm.n[tok] && cm.row[tok][j] != row) ++j;
+                                const int64_t meta[2] = {j < cm.n[tok] ? h_idx[tok * kPicks + j] : -1, tok};
+                                std::fwrite(meta, 8, 2, f);
+                                std::fwrite((which ? ed.data() : hh.data()) + (size_t) row * (which ? D : g.ff), 4,
+                                            (size_t) (which ? D : g.ff), f);
+                            }
+                            std::fclose(f);
+                        }
+                    }
+                }
+            }
         }
         const double ph3 = phases ? now_ms() : 0.0;
         if (!ents.empty()) {
@@ -14406,8 +14815,54 @@ struct Model::Impl {
             ds4_busy_begin();   // (and the GPU is kept out of its idle clocks until the lane is done)
 #endif
             static const bool skip_cpu = ds4_dbg("DS4_SKIP_CPU");   // (timing only: the CPU lane's experts left out)
-            if (!skip_cpu) cpu_experts(l, h_x, ents);
+            if (!skip_cpu) {
+                if (std::getenv("DS4_CPU_CHECK") != nullptr) {
+                    std::fill(c_yd.begin(), c_yd.end(), std::numeric_limits<float>::quiet_NaN());
+                    std::vector<float> gx((size_t) T * D);
+                    CK(cudaMemcpyAsync(gx.data(), d.x, (size_t) T * D * 4, cudaMemcpyDeviceToHost, s));
+                    CK(cudaStreamSynchronize(s));
+                    double hxd = 0.0, hxr = 0.0;
+                    for (size_t i = 0; i < (size_t) T * D; ++i) {
+                        const double a = (double) h_x[i], b = (double) gx[i];
+                        hxd = std::max(hxd, std::fabs(a - b));
+                        hxr = std::max(hxr, std::fabs(a - b) / (std::fabs(b) + 1e-9));
+                    }
+                    std::fprintf(stderr, "CPUCHECK layer=%d HX d.x maxabs=%.6g maxrel=%.6g\n", l.il, hxd, hxr);
+                }
+                cpu_experts(l, h_x, ents);
+            }
             else if (ds4_dbg("DS4_FAKE_CPU_US")) std::this_thread::sleep_for(std::chrono::microseconds(std::atoi(std::getenv("DS4_FAKE_CPU_US"))));   // (timing only)
+            if (std::getenv("DS4_CPU_CHECK") != nullptr) {
+                int bad = 0, nz = 0; double ymax = 0.0;
+                if (cpu_rows.size() != (size_t) nslots) {
+                    std::fprintf(stderr, "CPUCHECK layer=%d cpu_rows=%zu nslots=%d MISMATCH\n", l.il, cpu_rows.size(), nslots);
+                    ++bad;
+                }
+                for (const Ent& en : ents) {
+                    if (en.slot0 < 0 || en.slot0 + en.n > kSlots) { std::fprintf(stderr, "CPUCHECK layer=%d slot-over %d+%d\n", l.il, en.slot0, en.n); ++bad; }
+                    for (int i = 0; i < en.n; ++i) {
+                        const int sl = en.slot0 + i;
+                        if (en.tok[i] < 0 || en.tok[i] >= T) { std::fprintf(stderr, "CPUCHECK layer=%d token-over %d\n", l.il, en.tok[i]); ++bad; }
+                        else if (sl < (int) cpu_rows.size() && cpu_rows[(size_t) sl].first != en.tok[i]) {
+                            std::fprintf(stderr, "CPUCHECK layer=%d slot=%d token %d != row %d\n", l.il, sl, en.tok[i], cpu_rows[(size_t) sl].first); ++bad;
+                        }
+                        if (sl < (int) cpu_rows.size() && (!std::isfinite(cpu_rows[(size_t) sl].second) || cpu_rows[(size_t) sl].second == 0.0f)) ++bad;
+                        if (en.tok[i] >= 0 && en.tok[i] < T && !cm.cpu[en.tok[i]]) { std::fprintf(stderr, "CPUCHECK layer=%d cm.cpu missing %d\n", l.il, en.tok[i]); ++bad; }
+                    }
+                }
+                for (int sl = 0; sl < nslots; ++sl) {
+                    bool any = false;
+                    for (int i = 0; i < D; ++i) {
+                        const float y = c_yd[(size_t) sl * D + i];
+                        if (!std::isfinite(y)) ++bad;
+                        ymax = std::max(ymax, (double) std::fabs(y));
+                        any = any || y != 0.0f;
+                    }
+                    if (!any) ++nz;
+                }
+                std::fprintf(stderr, "CPUCHECK layer=%d T=%d nslots=%d ents=%zu bad=%d zero_slots=%d ymax=%.6g\n",
+                             l.il, T, nslots, ents.size(), bad, nz, ymax);
+            }
 #if defined(STRATA_METAL)
             ds4_busy_end();
 #endif
@@ -14426,7 +14881,31 @@ struct Model::Impl {
             dump_sub_host("cpu_part", l.il, p0, T, h_part, (size_t) T * D * 4);
             CK(cudaMemcpyAsync(d.cpu_part, h_part, (size_t) T * D * 4, cudaMemcpyHostToDevice, s));
         }
+        static bool combine_checked = false;
+        std::vector<float> combine_sh;
+        if (std::getenv("DS4_COMBINE_CHECK") != nullptr && !combine_checked && l.il == 0) {
+            combine_sh.resize((size_t) T * D);
+            CK(cudaMemcpyAsync(combine_sh.data(), d.sh_out, (size_t) T * D * 4, cudaMemcpyDeviceToHost, s));
+            CK(cudaStreamSynchronize(s));
+        }
         combine(d.ed, ents.empty() ? nullptr : d.cpu_part, d.sh_out, cm, T, D, d.moe_out, s);
+        if (std::getenv("DS4_COMBINE_CHECK") != nullptr && !combine_checked && l.il == 0) {
+            std::vector<float> mo((size_t) T * D);
+            CK(cudaMemcpyAsync(mo.data(), d.moe_out, (size_t) T * D * 4, cudaMemcpyDeviceToHost, s));
+            CK(cudaStreamSynchronize(s));
+            double md = 0.0, mr = 0.0; int nt = 0;
+            for (int t = 0; t < T; ++t) {
+                if (!cm.cpu[t] || cm.n[t] != 0) continue;
+                ++nt;
+                for (int i = 0; i < D; ++i) {
+                    const double e = (double) mo[(size_t) t * D + i] - ((double) combine_sh[(size_t) t * D + i] + (double) h_part[(size_t) t * D + i]);
+                    md = std::max(md, std::fabs(e));
+                    mr = std::max(mr, std::fabs(e) / (std::fabs((double) combine_sh[(size_t) t * D + i]) + std::fabs((double) h_part[(size_t) t * D + i]) + 1e-9));
+                }
+            }
+            std::fprintf(stderr, "COMBINE layer=%d tokens=%d maxabs=%.6g maxrel=%.6g\n", l.il, nt, md, mr);
+            combine_checked = true;
+        }
         dump_sub(d, "moe_out", l.il, p0, T, d.moe_out, (size_t) T * D * 4);
         if (ds4_dbg("DS4_DBG_MOE")) {
             float hp = 0.0f;
