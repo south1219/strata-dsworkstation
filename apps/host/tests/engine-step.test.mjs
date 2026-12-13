@@ -70,9 +70,11 @@ test('a failed engine download keeps the model and says how to retry', async () 
 test('a feed that cannot be reached is a failure only when there is no engine yet', async () => {
   const none = await createEngineStep({ control: control({ usable: false, checkError: 'could not be read' }) }).run();
   assert.equal(none.state, 'failed');
-  const have = await createEngineStep({ control: control({ usable: true, checkError: 'could not be read' }) }).run();
-  assert.equal(have.state, 'skipped');
-  assert.match(have.message, /engine for this PC is installed/);
+  const installed = control({ usable: true, checkError: 'could not be read' });
+  const have = await createEngineStep({ control: installed }).run();
+  assert.equal(have.state, 'current');
+  assert.match(have.message, /engine for this PC is already installed/);
+  assert.deepEqual(installed.calls, ['engine'], 'an installed engine never reaches the feed');
   assert.equal(have.details, undefined, 'nothing to say when an engine is installed');
 });
 
@@ -80,7 +82,7 @@ test('an engine that is already current downloads nothing; one with no package f
   const c = control({ usable: true, check: { engine: { status: 'current', installed: { version: '0.1.46' } } } });
   const part = await createEngineStep({ control: c }).run();
   assert.equal(part.state, 'current');
-  assert.deepEqual(c.calls, ['engine', 'updateCheck']);
+  assert.deepEqual(c.calls, ['engine'], 'the feed is checked only when no engine is installed');
   const none = await createEngineStep({ control: control({ usable: false, check: { engine: { status: 'none-for-this-pc', reasons: ['0.1.46 is for linux-x86_64, this PC is windows-x86_64'] } } }) }).run();
   assert.equal(none.state, 'failed');
   assert.doesNotMatch(none.message, /windows-x86_64/);
@@ -93,18 +95,19 @@ test('without a component updater the step is skipped and never throws', async (
   assert.equal(createEngineStep({ control: {} }).merge(null), null);
 });
 
-test('#4823: an engine that already works is not replaced without saying from which version to which, and that the old one is kept', async () => {
+test('an installed engine is left alone when the feed offers an update', async () => {
   const messages = [];
   const c = control({
     usable: true,
     check: offer('available', { installed: { version: '0.1.54' }, offered: { version: '0.1.55' } }),
-    update: async ({ onEvent }) => { onEvent({ event: 'progress', percent: 30, done: 0.15 * GB, total: 0.5 * GB }); return { ok: true, results: [{ component: 'engine', status: 'updated', installed_after: { version: '0.1.55' } }] }; },
+    update: async () => { throw new Error('the model install must not update an installed engine'); },
   });
   const step = createEngineStep({ control: c, onChange: p => messages.push(p.message) });
   const part = await step.run();
-  assert.match(messages.find(m => /Updating/.test(m)), /^Updating the engine from 0\.1\.54 to 0\.1\.55\. The engine you have now is kept, and Settings can go back to it\.$/);
-  assert.ok(messages.includes('Updating the engine from 0.1.54 to 0.1.55: 30%'));
-  assert.equal(part.message, 'The engine was updated from 0.1.54 to 0.1.55. Settings can go back to the one you had.');
+  assert.equal(part.state, 'current');
+  assert.equal(part.version, null);
+  assert.deepEqual(c.calls, ['engine'], 'the feed is not read when an engine is already installed');
+  assert.ok(!messages.some(m => /Updating|Downloading/.test(m)));
 });
 
 test('a first engine keeps the plain download words', async () => {
@@ -114,4 +117,19 @@ test('a first engine keeps the plain download words', async () => {
   await step.run();
   assert.ok(messages.includes('Downloading the engine for this PC…'));
   assert.ok(!messages.some(m => /Updating the engine from/.test(m)));
+});
+
+test('a DeepSeek-only install counts as an installed engine and never reads the feed', async () => {
+  const calls = [];
+  const c = {
+    async engine() { calls.push('engine'); return { usable: false }; },
+    async engines() { calls.push('engines'); return { families: [{ family: 'deepseek', engines: [{ version: '0.1.59.1', fits: true }] }] }; },
+    async updateCheck() { calls.push('updateCheck'); throw new Error('feed must not be called'); },
+    async update() { calls.push('update'); throw new Error('update must not be called'); },
+  };
+  const step = createEngineStep({ control: c });
+  const part = await step.run();
+  assert.equal(part.state, 'current');
+  assert.equal(part.version, '0.1.59.1');
+  assert.deepEqual(calls, ['engine', 'engines']);
 });
