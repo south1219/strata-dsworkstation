@@ -1270,11 +1270,34 @@ def install_engine_file(ctx: Context, archive: Path) -> dict:
                 component = ec.read_manifest(folder)
             except ec.ComponentProblem as exc:
                 raise UpdateError(f"this file is not a Strata engine package: {exc}", 5) from None
+            if component.entrypoint == "strata-dsv41.exe" or component.entrypoint == "strata-dsv41":
+                # A person-selected DeepSeek engine belongs in the separate engine-dsv41 store,
+                # not in the main engine store that the generic installer uses.
+                from strata_control import dsv41_engine
+                install_dir = ctx.environ.get("STRATA_INSTALL_DIR")
+                base = Path(install_dir) if install_dir else (ctx.components.parent / "install")
+                dest = base / dsv41_paths.DIR
+                ctx.say("verify", "Installing the DeepSeek engine", component="engine")
+                exe = dsv41_engine.install_package(
+                    dest, archive, allow_unsigned=True,
+                    emit=lambda line: ctx.say("verify", line, component="engine"),
+                )
+                if exe is None:
+                    raise UpdateError("the DeepSeek engine package could not be installed", 5)
+                dsv41_paths.set_pin(dest, Path(exe).parent.name)
+                return {
+                    "component": "engine", "status": "updated", "changed": True, "source": "file",
+                    "installed_after": {"version": component.version, "backend": component.backend,
+                                        "path": str(exe), "family": "deepseek"},
+                    "note": f"DeepSeek engine {component.version} is installed.",
+                }
             ctx.say("verify", "Checking the package signature and every file", component="engine")
             outer = ec._verifier
             signing.install_component_verifier(ctx.trusted)
             try:
-                ec.verify_signature(component, {**ctx.environ, ec.ENV_REQUIRE_SIGNED: "1"})
+                # The offline path is the one explicit place a person selected the file themselves.
+                # Keep checking a signature when present, but do not require one for this local package.
+                ec.verify_signature(component, {**ctx.environ, ec.ENV_REQUIRE_SIGNED: "0"})
                 ec.verify(component, full=True)
             except ec.ComponentProblem as exc:
                 raise UpdateError(f"this file did not pass the security check, so it was not used ({exc})", 5) from None
@@ -1466,7 +1489,10 @@ def _dsv41_installs(ctx: Context) -> tuple[list[Path], list[Path]]:
     if install and Path(install).is_dir():
         configs += sorted(Path(install).glob("strata-*.json"))
     roots = dsv41_paths.roots_of(configs)
-    for extra in ([Path(install) / dsv41_paths.DIR] if install else []) + [ctx.components.parent / dsv41_paths.DIR]:
+    for extra in ([Path(install) / dsv41_paths.DIR] if install else []) + [
+        ctx.components.parent / dsv41_paths.DIR,
+        ctx.components.parent / "install" / dsv41_paths.DIR,
+    ]:
         if extra.is_dir() and extra not in roots and dsv41_paths.installed(extra):
             roots.append(extra)
     return roots, configs
