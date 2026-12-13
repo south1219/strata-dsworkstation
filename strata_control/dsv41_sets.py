@@ -1,4 +1,4 @@
-"""The official DeepSeek-V4.1-Flash GGUF sets (ISTA-DAS 1.75 / 2.00 / 2.25 bpw), recognised by their pinned file names and sizes.
+﻿"""The official DeepSeek-V4.1-Flash GGUF sets (ISTA-DAS 1.75 / 2.00 / 2.25 bpw), recognised by their pinned file names and sizes.
 
 The Terminal's setup downloads them (setup.py MULTI_FILE_FAMILIES, DSV41_ISTA_FILES) and accepts the files the first release was downloaded as
 (DSV41_LEGACY_FILES: model-2.00bpw-0000N-of-00004.gguf, engram-IQ4_NL.gguf). The app's "I already have the model" preview used to know only the
@@ -40,9 +40,9 @@ def tables() -> dict | None:
         new1, six = getattr(module, "DSV41_NEW_SHARD1", {}), getattr(module, "DSV41_ISTA6_FILES", {})
         result: dict = {"sets": {}, "engram": {}}
         for model, entry in family["models"].items():
-            if entry.get("recipe") not in ("ista", "udlow", "coder"):
+            if entry.get("recipe") not in ("ista", "udlow", "coder", "ud"):
                 continue                                # Unsloth's 508 GB set is not an "already have it" case of the app
-            ista = {**ista, **getattr(module, "DSV41_UD_FILES", {}), **getattr(module, "DSV41_CODER_FILES", {})}
+            ista = {**getattr(module, "DSV41_FILES", {}), **ista, **getattr(module, "DSV41_UD_FILES", {}), **getattr(module, "DSV41_CODER_FILES", {})}
             shards = {name: ista[name][0] for name in entry["shards"]}
             old = {renamed[name]: legacy[renamed[name]][0] for name in entry["shards"] if name in renamed and renamed[name] in legacy}
             alt = entry.get("engram_shard")             # Unsloth's UD-IQ1 sets: shard 5 is the Engram (the same data as ISTA-DAS's file)
