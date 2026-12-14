@@ -83,7 +83,7 @@ This release has been tested with Unsloth UD-IQ3_XXS/IQ3-S/Q3-K-XL quantized wei
 - Test computer: i9-10980XE/256MB DDR4 2133MHz/Nvidia Geforce RTX 3080 20GB * 4 (PCI Express 3.0 x8 interface)
 
 |Model|Prefill|Decode|
-|---|---|---|---|
+|---|---|---|
 |UD-IQ3_XXS|133tps|9.7tps|
 |UD-IQ3_S|129tps|8.3tps|
 |UD-Q3_K_XL|112tps|7.5tps|
