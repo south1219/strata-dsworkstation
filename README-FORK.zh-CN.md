@@ -83,7 +83,7 @@ python packaging/package_engine.py --verify <package-folder>
 - 测试电脑配置为：i9-10980XE/256MB DDR4 2133MHz/Nvidia Geforce RTX 3080 20GB * 4（PCI Express 3.0 x8接口）
 
 |模型|预填充|解码|
-|---|---|---|---|
+|---|---|---|
 |UD-IQ3_XXS|133tps|9.7tps|
 |UD-IQ3_S|129tps|8.3tps|
 |UD-Q3_K_XL|112tps|7.5tps|
