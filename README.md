@@ -1,6 +1,6 @@
 # strata-dsworkstation
 
-> **Unofficial fork.** This is not the official Strata project. The upstream README is preserved as [README-UPSTREAM.md](README-UPSTREAM.md); upstream code and documentation are credited under the MIT licence in [LICENSE](LICENSE).
+> **Unofficial fork.** This is not the official Strata project. The upstream README is preserved as [readme_upstream/README-en.md](readme_upstream/README-en.md); upstream code and documentation are credited under the MIT licence in [LICENSE](LICENSE).
 
 [简体中文](README-FORK.zh-CN.md)
 
@@ -82,11 +82,11 @@ This release has been tested with Unsloth UD-IQ3_XXS/IQ3-S/Q3-K-XL quantized wei
 
 - Test computer: i9-10980XE/256MB DDR4 2133MHz/Nvidia Geforce RTX 3080 20GB * 4 (PCI Express 3.0 x8 interface)
 
-|Model|Prefill|Decode|First-token latency inside engine|
+|Model|Prefill|Decode|
 |---|---|---|---|
-|UD-IQ3_XXS|15.3tps|6.5tps|5.10s|
-|UD-IQ3_S|15.4tps|6.3tps|5.06s|
-|UD-Q3_K_XL|16.4tps|7.3tps|4.76s|
+|UD-IQ3_XXS|133tps|9.7tps|
+|UD-IQ3_S|129tps|8.3tps|
+|UD-Q3_K_XL|112tps|7.5tps|
 
 ## Hardware compatibility
 
