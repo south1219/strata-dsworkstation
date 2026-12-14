@@ -1,6 +1,6 @@
 # strata-dsworkstation
 
-> **非官方 fork。** 本仓库不是 Strata 官方项目。官方 README 保留在 [README-UPSTREAM.md](README-UPSTREAM.md)；上游代码和文档依据 [LICENSE](LICENSE) 中的 MIT 许可证保留归属。
+> **非官方 fork。** 本仓库不是 Strata 官方项目。官方 README 保留在 [readme_upstream/README-en.md](readme_upstream/README-en.md)；上游代码和文档依据 [LICENSE](LICENSE) 中的 MIT 许可证保留归属。
 
 [English](README.md)
 
@@ -82,11 +82,11 @@ python packaging/package_engine.py --verify <package-folder>
 
 - 测试电脑配置为：i9-10980XE/256MB DDR4 2133MHz/Nvidia Geforce RTX 3080 20GB * 4（PCI Express 3.0 x8接口）
 
-|模型|Prefill|Decode|引擎内首token延迟|
+|模型|预填充|解码|
 |---|---|---|---|
-|UD-IQ3_XXS|15.3tps|6.5tps|5.10s|
-|UD-IQ3_S|15.4tps|6.3tps|5.06s|
-|UD-Q3_K_XL|16.4tps|7.3tps|4.76s|
+|UD-IQ3_XXS|133tps|9.7tps|
+|UD-IQ3_S|129tps|8.3tps|
+|UD-Q3_K_XL|112tps|7.5tps|
 
 ## 硬件兼容性
 
