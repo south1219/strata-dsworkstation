@@ -6,26 +6,53 @@
 
 **Latest release:** [github.com/south1219/strata-dsworkstation/releases/latest](https://github.com/south1219/strata-dsworkstation/releases/latest)
 
-`strata-dsworkstation` is based on the official Strata 0.2.13 client and the 0.1.59 engine. It adds support for the Unsloth Q3 (IQ3-XXS, IQ3-S, Q3-K-XL) and Q4 (Q4-K-XL) quantized weight files of the DeepSeek V4.1 Flash model. It is aimed mainly at users with NVIDIA Ampere (30-series) GPUs and 256 GB or more of RAM plus VRAM who need to run higher-precision quantized weights in a CPU+GPU mixed deployment.
+`strata-dsworkstation` is based on the official Strata 0.2.13 client and the 0.1.59 engine. It adds support for multiple quantized weight files of the DeepSeek V4.1 Flash 1214 and 1017 models. It is aimed mainly at users with NVIDIA Ampere (30-series) GPUs and 256 GB or more of RAM plus VRAM who need to run higher-precision quantized weights in a CPU+GPU mixed deployment.
 
 ## Why this fork is needed
 
 After version 0.2.13 (engine 0.1.59), official Strata stopped supporting the DeepSeek V4.1 Flash model. The client cannot support the newly released DeepSeek V4.1 Flash 1214 model, and the engine cannot directly support Q3 and higher quantization precision. This fork rewrites the engine code and adds support for Unsloth Q3/Q4-level quantized weight files so they can run in a CPU+GPU mixed deployment. In addition to the quantization levels already supported by the official release, this fork now supports a range of Unsloth Q1/Q2/Q3/Q4 quantization variants for the DeepSeek V4.1 Flash 1214 and 1017 models.
 
-## Contents and installation
+## Contents
 
 This fork provides a compiled full client installer containing:
 
 - [Strata-0.2.13-dsworkstation.2-windows-x64-setup.exe](https://github.com/south1219/strata-dsworkstation/releases/latest/download/Strata-0.2.13-dsworkstation.2-windows-x64-setup.exe): the client installer, containing host, control, node and harness.
 - [Strata-0.2.13-dsworkstation.1-engine-0.1.59.1-windows-x86_64-cuda-cuda13.zip](https://github.com/south1219/strata-dsworkstation/releases/latest/download/Strata-0.2.13-dsworkstation.1-engine-0.1.59.1-windows-x86_64-cuda-cuda13.zip): the engine package, containing the engine components for running multiple quantization versions of DeepSeek V4.1 Flash.
 
-Installation:
+## Installation
 
 - Run `Strata-0.2.13-dsworkstation.2-windows-x64-setup.exe`.
 - Install `Strata-0.2.13-dsworkstation.1-engine-0.1.59.1-windows-x86_64-cuda-cuda13.zip` through the client's engine-file installation flow, or place the folder in the Strata component engine directory.
 - Start Strata and select the 0.1.59.1 engine for DeepSeek models.
 
-### Models
+### Supported models
+
+
+DeepSeek-V4.1-Flash 1214 Unsloth quantized:
+- 1214-UD-IQ1_S
+- 1214-UD-IQ1_M
+- 1214-UD-IQ2_XXS
+- 1214-UD-Q2_K_XL
+- 1214-UD-IQ3_XXS
+- 1214-UD-IQ3_S
+- 1214-UD-Q3_K_XL
+- 1214-UD-Q4_K_XL
+
+DeepSeek-V4.1-Flash 1017 Unsloth quantized:
+- UD-IQ1_S
+- UD-IQ1_M
+- UD-IQ2_XXS
+- UD-Q2_K_XL
+- UD-IQ3_XXS
+- UD-IQ3_S
+- UD-Q3_K_XL
+- UD-Q4_K_XL
+
+DeepSeek-V4.1-Flash 1017 ISTA-Lab quantized:
+- ISTA-DAS-Coder
+- ISTA-DAS-1.75bpw
+- ISTA-DAS-2.00bpw
+- ISTA-DAS-2.25bpw
 
 Download the weights from the model publishers (Hugging Face, ModelScope or a mirror) and comply with their licences. The release does not redistribute model weights. Once the engine and Control files are in place, the supported model weight sets can be downloaded, packed and loaded in the client.
 
@@ -108,12 +135,3 @@ This repository is an unofficial fork release, not an upstream pull request. Do 
 
 See [CHANGELOG.md](CHANGELOG.md) for the full history, and [RELEASE-NOTES.md](RELEASE-NOTES.md) for the current release notes and asset SHA-256 hashes.
 
-v0.2.13-dsworkstation.2
-
-- Added support for Unsloth UD-IQ1_S/IQ1_M/IQ2_XXS/Q2_K_XL/IQ3_XXS/IQ3_S/Q3_K_XL/Q4_K_XL weights for the DeepSeek V4.1 Flash 1214 model.
-- Added support for Unsloth UD-IQ2_XXS/Q2_K_XL weights for the DeepSeek V4.1 Flash 1017 model.
-- Improved the version display ordering.
-
-v0.2.13-dsworkstation.1
-
-- Added support for Unsloth UD-IQ3_XXS/IQ3_S/Q3_K_XL/Q4_K_XL weights for the DeepSeek V4.1 Flash 1017 model.
