@@ -114,16 +114,26 @@ export function recommendedVersions<V extends { sourceFamily: string; model: str
  * on this computer, each by download size), then every other version by download size. A version is in exactly one of the two, so none is shown twice
  * and none is lost; the ones in `hidden` (shown elsewhere, as on the first-run page) are left out. `recommended` is one id or several.
  */
-export function versionGroups<V extends { id: string; download_gb: number }>(versions: V[], hidden: ReadonlySet<string>, downloaded: ReadonlySet<string> | undefined, recommended?: string | readonly string[]): { top: V[]; more: V[] } {
+export function versionGroups<V extends { id: string; download_gb: number; sourceFamily?: string; model?: string }>(versions: V[], hidden: ReadonlySet<string>, downloaded: ReadonlySet<string> | undefined, recommended?: string | readonly string[]): { top: V[]; more: V[] } {
   const seen = new Set<string>();
   const list = versions.filter(v => !hidden.has(v.id) && !seen.has(v.id) && !!seen.add(v.id));
+  // DeepSeek's menu order: 1214 UD, then 1017 UD, then the 1017 ISTA sets. Within a group (and among the
+  // downloaded versions, which stay on top) the smaller download comes first. Other families keep the size order.
+  const deepseekRank = (v: V) => {
+    if (v.sourceFamily !== 'deepseek41') return 0;
+    const model = String(v.model ?? '');
+    if (model.startsWith('1214-')) return 0;
+    if (/^ISTA?-DAS/i.test(model)) return 2;
+    return 1;
+  };
   const bySize = (a: V, b: V) => a.download_gb - b.download_gb;
+  const byVersionOrder = (a: V, b: V) => deepseekRank(a) - deepseekRank(b) || bySize(a, b);
   const ids = typeof recommended === 'string' ? [recommended] : [...(recommended ?? [])];
   const picked = ids.map(id => list.find(v => v.id === id)).filter((v): v is V => !!v);
-  const have = list.filter(v => !ids.includes(v.id) && downloaded?.has(v.id)).sort(bySize);
+  const have = list.filter(v => !ids.includes(v.id) && downloaded?.has(v.id)).sort(byVersionOrder);
   const top = [...picked, ...have];
   const inTop = new Set(top.map(v => v.id));
-  return { top, more: list.filter(v => !inTop.has(v.id)).sort(bySize) };
+  return { top, more: list.filter(v => !inTop.has(v.id)).sort(byVersionOrder) };
 }
 
 /**
