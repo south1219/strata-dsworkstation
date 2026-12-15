@@ -22,6 +22,23 @@ test('top: the recommendation and the downloaded versions; below: all the others
   assert.deepEqual(more.map(x => x.download_gb), [...more.map(x => x.download_gb)].sort((a, b) => a - b), 'the others by size');
 });
 
+test('DeepSeek versions are grouped 1214 UD, 1017 UD, 1017 ISTA, each by size, with downloaded ones first', () => {
+  const ds = [
+    { id: 'ist-das-2.00bpw', sourceFamily: 'deepseek41', model: 'IST-DAS-2.00bpw', download_gb: 257 },
+    { id: '1214-ud-iq1_s', sourceFamily: 'deepseek41', model: '1214-UD-IQ1_S', download_gb: 233 },
+    { id: 'ud-iq3_s', sourceFamily: 'deepseek41', model: 'UD-IQ3_S', download_gb: 423.6 },
+    { id: 'ist-das-1.75bpw', sourceFamily: 'deepseek41', model: 'IST-DAS-1.75bpw', download_gb: 239 },
+    { id: '1214-ud-q4_k_xl', sourceFamily: 'deepseek41', model: '1214-UD-Q4_K_XL', download_gb: 506.9 },
+    { id: 'ud-q4_k_xl', sourceFamily: 'deepseek41', model: 'UD-Q4_K_XL', download_gb: 500.7 },
+    { id: '1214-ud-iq2_xxs', sourceFamily: 'deepseek41', model: '1214-UD-IQ2_XXS', download_gb: 300.5 },
+    { id: 'ista-das-coder', sourceFamily: 'deepseek41', model: 'ISTA-DAS-Coder', download_gb: 300 },
+  ];
+  const have = new Set(['1214-ud-q4_k_xl', 'ud-iq3_s', 'ist-das-2.00bpw']);
+  const { top, more } = versionGroups(ds, new Set(), have, undefined);
+  assert.deepEqual(ids(top), ['1214-ud-q4_k_xl', 'ud-iq3_s', 'ist-das-2.00bpw'], 'downloaded: 1214 UD, 1017 UD, 1017 ISTA');
+  assert.deepEqual(ids(more), ['1214-ud-iq1_s', '1214-ud-iq2_xxs', 'ud-q4_k_xl', 'ist-das-1.75bpw', 'ista-das-coder'], 'same group order, then size inside each group');
+});
+
 test('IQ3_S downloaded and recommended: it is at the top once, with the Downloaded tag only, and nowhere else', () => {
   const pick = { family: 'qwen', model: 'IQ3_S', why: '64 GB tier' };
   const recommended = recommendedVersions(qwen38, pick);
