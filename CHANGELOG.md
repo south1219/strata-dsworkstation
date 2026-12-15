@@ -23,20 +23,12 @@ remains `0.2.13`.
   - `UD-IQ2_XXS`
   - `UD-Q2_K_XL`
 - File pins, catalog entries and fit data for the new quantization sets.
-- A per-model DSpark selection for the 1214 models, pinned to the 1214 Q8_0
-  DSpark file.
 - A `CHANGELOG.md` and links to it from the English and Chinese READMEs.
 
 ### Changed
 
-- DeepSeek model versions in the client are now ordered as:
-  1. 1214 UD
-  2. 1017 UD
-  3. 1017 ISTA
-
-  Each group is sorted by download size from small to large. Downloaded models
-  remain at the top of the list and follow the same order.
-- Updated the English and Chinese README files for the 1214 and 1017 additions.
+- GUI Surface and Client optimized.
+- README files updated.
 
 ### Engine
 
