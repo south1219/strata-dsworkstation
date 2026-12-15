@@ -10,12 +10,9 @@ Full history: [CHANGELOG.md](CHANGELOG.md)
 
 - Added DeepSeek-V4.1-Flash-1214 support for the Unsloth UD-IQ1_S, UD-IQ1_M, UD-IQ2_XXS, UD-Q2_K_XL, UD-IQ3_XXS, UD-IQ3_S, UD-Q3_K_XL and UD-Q4_K_XL weight sets.
 - Added DeepSeek-V4.1-Flash-1017 support for the Unsloth UD-IQ2_XXS and UD-Q2_K_XL weight sets.
-- DeepSeek engine/model handling uses the engine-dsv41 installation path and accepts either a main Strata engine or a DeepSeek engine for model loading.
-- The model version menu orders DeepSeek versions as 1214 UD, 1017 UD, then 1017 ISTA; each group is sorted by download size, with downloaded versions kept first.
-- Corrected the 1017 UD-IQ3_XXS Engram table size to the Q6_K table.
-- Added the 1214 Q8_0 DSpark pin and model-specific DSpark selection.
-- Local engine-file installation accepts the unsigned engine package while still checking file hashes.
-- Updated the fork README and version history.
+- GUI Surface and Client optimized.
+- README files updated.
+
 
 This build includes the client and engine-routing changes first released in dsworkstation.1.
 
