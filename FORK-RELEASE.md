@@ -11,7 +11,7 @@ Planned repository: <https://github.com/south1219/strata-dsworkstation>.
 ```text
 Repository: strata-dsworkstation
 Branch:     dsworkstation
-Tag:        v0.2.13-dsworkstation.1
+Tag:        v0.2.13-dsworkstation.2
 Release:    Strata 0.2.13 dsworkstation — higher-precision DeepSeek V4.1
 ```
 
@@ -105,8 +105,8 @@ Host typecheck/build and a `UD-Q3_K_XL` load with `context=65536` and
 
 ```text
 git push origin dsworkstation
-git tag -a v0.2.13-dsworkstation.1 -m "Strata 0.2.13 dsworkstation unofficial fork"
-git push origin v0.2.13-dsworkstation.1
+git tag -a v0.2.13-dsworkstation.2 -m "Strata 0.2.13 dsworkstation unofficial fork"
+git push origin v0.2.13-dsworkstation.2
 ```
 
 Create a GitHub Release targeting the new tag and mark it as an unofficial
@@ -115,7 +115,7 @@ fork/pre-release.
 Release assets (only these two):
 
 ```text
-Strata-0.2.13-dsworkstation.1-windows-x64-setup.exe
+Strata-0.2.13-dsworkstation.2-windows-x64-setup.exe
 Strata-0.2.13-dsworkstation.1-engine-0.1.59.1-windows-x86_64-cuda-cuda13.zip
 ```
 
