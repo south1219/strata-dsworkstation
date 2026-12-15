@@ -42,7 +42,7 @@ def tables() -> dict | None:
         for model, entry in family["models"].items():
             if entry.get("recipe") not in ("ista", "udlow", "coder", "ud"):
                 continue                                # Unsloth's 508 GB set is not an "already have it" case of the app
-            ista = {**getattr(module, "DSV41_FILES", {}), **ista, **getattr(module, "DSV41_UD_FILES", {}), **getattr(module, "DSV41_CODER_FILES", {})}
+            ista = {**getattr(module, "DSV41_FILES", {}), **getattr(module, "DSV41_1214_FILES", {}), **ista, **getattr(module, "DSV41_UD_FILES", {}), **getattr(module, "DSV41_CODER_FILES", {})}
             shards = {name: ista[name][0] for name in entry["shards"]}
             old = {renamed[name]: legacy[renamed[name]][0] for name in entry["shards"] if name in renamed and renamed[name] in legacy}
             alt = entry.get("engram_shard")             # Unsloth's UD-IQ1 sets: shard 5 is the Engram (the same data as ISTA-DAS's file)
