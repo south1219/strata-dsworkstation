@@ -6,27 +6,53 @@
 
 **最新 Release：** [github.com/south1219/strata-dsworkstation/releases/latest](https://github.com/south1219/strata-dsworkstation/releases/latest)
 
-`strata-dsworkstation`在Strata官方0.2.13版本客户端与0.1.59版本引擎的基础上，添加了对deepseek v4.1 flash模型的Unsloth Q3（IQ3-XXS、IQ3-S、Q3-K-XL）与Q4（Q4-K-XL）量化精度权重支持。它主要面向使用Nvidia Ampere（30系）显卡、具有256GB以上内存+显存、且需要以CPU+GPU混合部署的方式运行更高量化精度权重的用户。
+`strata-dsworkstation`在Strata官方0.2.13版本客户端与0.1.59版本引擎的基础上，添加了对deepseek v4.1 flash模型1214与1017版本多种量化精度权重支持。它主要面向使用Nvidia Ampere（30系）显卡、具有256GB以上内存+显存、且需要以CPU+GPU混合部署的方式运行更高量化精度权重的用户。
 
 ## 为什么需要这个 fork
 
 Strata官方在0.2.13版本（0.1.59版本引擎）后已经停止了对deepseek v4.1 flash模型的支持，
 一方面，客户端无法支持新发布的deepseek v4.1 flash 1214模型；另一方面，引擎无法支持Q3及以上的更高量化精度。本fork重写了引擎代码、针对Unsloth Q3/Q4级别的量化精度权重文件添加了支持，使之能够以GPU+CPU的混合部署方式运行。目前本fork已经对deepseek v4.1 flash 1214/1017模型，提供unsloth Q1/Q2/Q3/Q4等级的多种量化规格支持。
 
-## 包含的内容与安装方式
+## 包含的内容
 
 本fork提供编译的完整客户端安装包，包含：
 
 - [Strata-0.2.13-dsworkstation.2-windows-x64-setup.exe](https://github.com/south1219/strata-dsworkstation/releases/latest/download/Strata-0.2.13-dsworkstation.2-windows-x64-setup.exe)：客户端安装包，包含host、control、node、harness。
 - [Strata-0.2.13-dsworkstation.1-engine-0.1.59.1-windows-x86_64-cuda-cuda13.zip](https://github.com/south1219/strata-dsworkstation/releases/latest/download/Strata-0.2.13-dsworkstation.1-engine-0.1.59.1-windows-x86_64-cuda-cuda13.zip)：引擎包，包含用于运行Deepseek v4.1 flash多种量化版本的引擎组件。
 
-安装方式：
+## 安装方式
 
 - 运行 `Strata-0.2.13-dsworkstation.2-windows-x64-setup.exe`。
 - 通过客户端的引擎文件安装流程安装 `Strata-0.2.13-dsworkstation.1-engine-0.1.59.1-windows-x86_64-cuda-cuda13.zip`，或把该文件夹放到 Strata 组件引擎目录下。
 - 启动 Strata，为 DeepSeek 模型选择 0.1.59.1 引擎。
 
-### 模型
+### 支持的模型版本
+
+DeepSeek-V4.1-Flash 1214 Unsloth 量化版本:
+- 1214-UD-IQ1_S
+- 1214-UD-IQ1_M
+- 1214-UD-IQ2_XXS
+- 1214-UD-Q2_K_XL
+- 1214-UD-IQ3_XXS
+- 1214-UD-IQ3_S
+- 1214-UD-Q3_K_XL
+- 1214-UD-Q4_K_XL
+
+DeepSeek-V4.1-Flash 1017 Unsloth 量化版本:
+- UD-IQ1_S
+- UD-IQ1_M
+- UD-IQ2_XXS
+- UD-Q2_K_XL
+- UD-IQ3_XXS
+- UD-IQ3_S
+- UD-Q3_K_XL
+- UD-Q4_K_XL
+
+DeepSeek-V4.1-Flash 1017 ISTA-Lab 量化版本:
+- ISTA-DAS-Coder
+- ISTA-DAS-1.75bpw
+- ISTA-DAS-2.00bpw
+- ISTA-DAS-2.25bpw
 
 请从模型发布方（huggingface、modelscope、或镜像站）下载权重并遵守其许可证。Release 不重新分发模型权重。引擎和Control文件就位后，可在客户端当中下载、打包和加载受支持的模型权重集合。
 
