@@ -40,7 +40,7 @@ remains `0.2.13`.
 - `Strata-0.2.13-dsworkstation.2-windows-x64-setup.exe`
 - `Strata-0.2.13-dsworkstation.1-engine-0.1.59.1-windows-x86_64-cuda-cuda13.zip`
 
-## v0.2.13-dsworkstation.1 — 2026-12-13
+## v0.2.13-dsworkstation.1
 
 ### Added
 
