@@ -8,8 +8,18 @@ Full history: [CHANGELOG.md](CHANGELOG.md)
 
 ## Changes in this release
 
-- Added DeepSeek-V4.1-Flash-1214 support for the Unsloth UD-IQ1_S, UD-IQ1_M, UD-IQ2_XXS, UD-Q2_K_XL, UD-IQ3_XXS, UD-IQ3_S, UD-Q3_K_XL and UD-Q4_K_XL weight sets.
-- Added DeepSeek-V4.1-Flash-1017 support for the Unsloth UD-IQ2_XXS and UD-Q2_K_XL weight sets.
+- Support for the DeepSeek-V4.1-Flash 1214 Unsloth weight sets:
+  - `1214-UD-IQ1_S`
+  - `1214-UD-IQ1_M`
+  - `1214-UD-IQ2_XXS`
+  - `1214-UD-Q2_K_XL`
+  - `1214-UD-IQ3_XXS`
+  - `1214-UD-IQ3_S`
+  - `1214-UD-Q3_K_XL`
+  - `1214-UD-Q4_K_XL`
+- Support for the DeepSeek-V4.1-Flash 1017 Unsloth weight sets:
+  - `UD-IQ2_XXS`
+  - `UD-Q2_K_XL`
 - GUI Surface and Client optimized.
 - README files updated.
 
