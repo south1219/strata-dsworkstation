@@ -172,7 +172,7 @@ UD_SETS = {
     "UD-IQ3_XXS": {
         "title": "Unsloth UD-IQ3_XXS", "quality": "Unsloth's 3-bit i-quant set",
         "set_bytes": 242_100_000_000, "experts_gb": 224.3, "dense_gb": 17.8, "fit_gb": 242.1,
-        "download_bytes": 394_736_596_867, "engram_bytes": 110_595_290_816, "dspark_bytes": 7_976_914_240,
+        "download_bytes": 394_736_596_867, "engram_bytes": 161_284_798_692, "dspark_bytes": 7_976_914_240,
         "ram_ok_gb": 60.0, "disk_total": 401,
     },
     "UD-IQ3_S": {
@@ -187,6 +187,76 @@ UD_SETS = {
         "download_bytes": 485_068_639_215, "engram_bytes": 202_758_032_592, "dspark_bytes": 7_976_914_240,
         "ram_ok_gb": 60.0, "disk_total": 491,
     },
+    "UD-IQ2_XXS": {
+        "title": "Unsloth UD-IQ2_XXS", "quality": "Unsloth's 2-bit i-quant set",
+        "set_bytes": 165303443003, "experts_gb": 147.5, "dense_gb": 17.8, "fit_gb": 165.3,
+        "download_bytes": 300475464795, "engram_bytes": 135172021792, "dspark_bytes": 7976914240,
+        "ram_ok_gb": 60.0, "disk_total": 307,
+    },
+
+    "UD-Q2_K_XL": {
+        "title": "Unsloth UD-Q2_K_XL", "quality": "Unsloth's 2-bit K-quant set",
+        "set_bytes": 199621523044, "experts_gb": 180.2, "dense_gb": 19.4, "fit_gb": 199.6,
+        "download_bytes": 334793544836, "engram_bytes": 135172021792, "dspark_bytes": 7976914240,
+        "ram_ok_gb": 60.0, "disk_total": 341,
+    },
+
+    "1214-UD-IQ1_S": {
+        "title": "Unsloth UD-IQ1_S (1214)", "quality": "Unsloth's 1-bit set for DeepSeek-V4.1-Flash-1214",
+        "set_bytes": 122384322333, "experts_gb": 115.23, "dense_gb": 7.2, "fit_gb": 122.4,
+        "download_bytes": 232979612925, "engram_bytes": 110595290592, "dspark_bytes": 7976914912,
+        "ram_ok_gb": 36.0, "disk_total": 239,
+    },
+
+    "1214-UD-IQ1_M": {
+        "title": "Unsloth UD-IQ1_M (1214)", "quality": "Unsloth's 1.5-bit set for DeepSeek-V4.1-Flash-1214",
+        "set_bytes": 139809064829, "experts_gb": 132.21, "dense_gb": 7.6, "fit_gb": 139.8,
+        "download_bytes": 250404355421, "engram_bytes": 110595290592, "dspark_bytes": 7976914912,
+        "ram_ok_gb": 40.0, "disk_total": 257,
+    },
+
+    "1214-UD-IQ2_XXS": {
+        "title": "Unsloth UD-IQ2_XXS (1214)", "quality": "Unsloth's 2-bit i-quant set for DeepSeek-V4.1-Flash-1214",
+        "set_bytes": 165303453917, "experts_gb": 147.5, "dense_gb": 17.8, "fit_gb": 165.3,
+        "download_bytes": 300475475709, "engram_bytes": 135172021792, "dspark_bytes": 7976914912,
+        "ram_ok_gb": 60.0, "disk_total": 307,
+    },
+
+    "1214-UD-Q2_K_XL": {
+        "title": "Unsloth UD-Q2_K_XL (1214)", "quality": "Unsloth's 2-bit K-quant set for DeepSeek-V4.1-Flash-1214",
+        "set_bytes": 199621533565, "experts_gb": 180.2, "dense_gb": 19.4, "fit_gb": 199.6,
+        "download_bytes": 334793555357, "engram_bytes": 135172021792, "dspark_bytes": 7976914912,
+        "ram_ok_gb": 60.0, "disk_total": 341,
+    },
+
+    "1214-UD-IQ3_XXS": {
+        "title": "Unsloth UD-IQ3_XXS (1214)", "quality": "Unsloth's 3-bit i-quant set for DeepSeek-V4.1-Flash-1214",
+        "set_bytes": 242100000000, "experts_gb": 224.3, "dense_gb": 17.8, "fit_gb": 242.1,
+        "download_bytes": 394736610849, "engram_bytes": 161284798692, "dspark_bytes": 7976914912,
+        "ram_ok_gb": 60.0, "disk_total": 401,
+    },
+
+    "1214-UD-IQ3_S": {
+        "title": "Unsloth UD-IQ3_S (1214)", "quality": "Unsloth's 3.5-bit set for DeepSeek-V4.1-Flash-1214",
+        "set_bytes": 271100000000, "experts_gb": 253.4, "dense_gb": 17.7, "fit_gb": 271.1,
+        "download_bytes": 423631035265, "engram_bytes": 161284798692, "dspark_bytes": 7976914912,
+        "ram_ok_gb": 60.0, "disk_total": 430,
+    },
+
+    "1214-UD-Q3_K_XL": {
+        "title": "Unsloth UD-Q3_K_XL (1214)", "quality": "Unsloth's 3-bit K-quant/IQ set for DeepSeek-V4.1-Flash-1214",
+        "set_bytes": 291000000000, "experts_gb": 271.6, "dense_gb": 19.4, "fit_gb": 291.0,
+        "download_bytes": 491212838333, "engram_bytes": 208902215392, "dspark_bytes": 7976914912,
+        "ram_ok_gb": 60.0, "disk_total": 498,
+    },
+
+    "1214-UD-Q4_K_XL": {
+        "title": "Unsloth UD-Q4_K_XL (1214)", "quality": "Unsloth's 4-bit set for DeepSeek-V4.1-Flash-1214",
+        "set_bytes": 297900000000, "experts_gb": 288.8, "dense_gb": 9.1, "fit_gb": 297.9,
+        "download_bytes": 506851760870, "engram_bytes": 208902215392, "dspark_bytes": 7976914912,
+        "ram_ok_gb": 250.0, "disk_total": 513,
+    },
+
 }
 ISTA_SETS.update(UD_SETS)
 
