@@ -4,27 +4,25 @@
 
 [English](README.md)
 
+**最新 Release：** [github.com/south1219/strata-dsworkstation/releases/latest](https://github.com/south1219/strata-dsworkstation/releases/latest)
+
 `strata-dsworkstation`在Strata官方0.2.13版本客户端与0.1.59版本引擎的基础上，添加了对deepseek v4.1 flash模型的Unsloth Q3（IQ3-XXS、IQ3-S、Q3-K-XL）与Q4（Q4-K-XL）量化精度权重支持。它主要面向使用Nvidia Ampere（30系）显卡、具有256GB以上内存+显存、且需要以CPU+GPU混合部署的方式运行更高量化精度权重的用户。
 
 ## 为什么需要这个 fork
 
-Strata官方在0.2.13版本（0.1.59版本引擎）后已经停止了对deepseek v4.1 flash模型的支持，最后支持的权重量化精度停留在Unsloth和ISTA的Q1与Q2量化精度，官方版的v0.1.59版本引擎无法直接支持Q3及更高量化精度。本fork重写了引擎代码、针对Unsloth Q3/Q4级别的量化精度权重文件添加了支持，使之能够以GPU+CPU的混合部署方式运行。在官方版本原有支持的基础上，新增支持的权重量化等级包括：
-
-- `UD-Q4_K_XL`
-- `UD-Q3_K_XL`
-- `UD-IQ3_S`
-- `UD-IQ3_XXS`
+Strata官方在0.2.13版本（0.1.59版本引擎）后已经停止了对deepseek v4.1 flash模型的支持，
+一方面，客户端无法支持新发布的deepseek v4.1 flash 1214模型；另一方面，引擎无法支持Q3及以上的更高量化精度。本fork重写了引擎代码、针对Unsloth Q3/Q4级别的量化精度权重文件添加了支持，使之能够以GPU+CPU的混合部署方式运行。目前本fork已经对deepseek v4.1 flash 1214/1017模型，提供unsloth Q1/Q2/Q3/Q4等级的多种量化规格支持。
 
 ## 包含的内容与安装方式
 
 本fork提供编译的完整客户端安装包，包含：
 
-- `Strata-0.2.13-dsworkstation.1-windows-x64-setup.exe`：客户端安装包，包含host、control、node、harness。
-- `Strata-0.2.13-dsworkstation.1-engine-0.1.59.1-windows-x86_64-cuda-cuda13.zip`：引擎包，包含用于运行Deepseek v4.1 flash多种量化版本的引擎组件。
+- [Strata-0.2.13-dsworkstation.2-windows-x64-setup.exe](https://github.com/south1219/strata-dsworkstation/releases/latest/download/Strata-0.2.13-dsworkstation.2-windows-x64-setup.exe)：客户端安装包，包含host、control、node、harness。
+- [Strata-0.2.13-dsworkstation.1-engine-0.1.59.1-windows-x86_64-cuda-cuda13.zip](https://github.com/south1219/strata-dsworkstation/releases/latest/download/Strata-0.2.13-dsworkstation.1-engine-0.1.59.1-windows-x86_64-cuda-cuda13.zip)：引擎包，包含用于运行Deepseek v4.1 flash多种量化版本的引擎组件。
 
 安装方式：
 
-- 运行 `Strata-0.2.13-dsworkstation.1-windows-x64-setup.exe`。
+- 运行 `Strata-0.2.13-dsworkstation.2-windows-x64-setup.exe`。
 - 通过客户端的引擎文件安装流程安装 `Strata-0.2.13-dsworkstation.1-engine-0.1.59.1-windows-x86_64-cuda-cuda13.zip`，或把该文件夹放到 Strata 组件引擎目录下。
 - 启动 Strata，为 DeepSeek 模型选择 0.1.59.1 引擎。
 
@@ -106,3 +104,7 @@ python packaging/package_engine.py --verify <package-folder>
 Windows 引擎包包含 NVIDIA cuBLAS 运行时 DLL（`cublas64_13.dll` 和 `cublasLt64_13.dll`）。这些文件依据 [NVIDIA CUDA Toolkit 最终用户许可协议](https://docs.nvidia.com/cuda/eula/index.html)分发：第 [1.1.1 条](https://docs.nvidia.com/cuda/eula/index.html#license-grant)授予分发协议中被标识为可分发的部分的权利，第 [1.1.2 条](https://docs.nvidia.com/cuda/eula/index.html#distribution-requirements)规定分发要求；CUDA Supplement 的 [Attachment A](https://docs.nvidia.com/cuda/eula/index.html#attachment-a) 将 Windows CUDA BLAS Library 的 `cublas.dll` 和 `cublasLt.dll`（包括带版本号的变体）列为可随应用分发的文件。这些 DLL 仅作为 Strata 引擎的运行时组件包含，不作为独立产品分发。NVIDIA 未赞助或背书本 fork。
 
 本仓库是非官方fork发布，不是上游pull request。若没有先与上游维护者就范围达成一致，不要把这些改动提交为上游PR。
+
+## 版本更新记录
+
+完整历史见 [CHANGELOG.md](CHANGELOG.md)，当前版本的发布说明和资产 SHA-256 见 [RELEASE-NOTES.md](RELEASE-NOTES.md)。
