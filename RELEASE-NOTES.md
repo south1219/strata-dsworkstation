@@ -1,62 +1,41 @@
-# Strata 0.2.13 dsworkstation.2
+# Strata 0.2.13 dsworkstation.3
 
-Release date: 2026-12-16  
+Release date: 2026-12-18  
 Base: upstream Strata `v0.2.13`  
-Engine: `0.1.59.1` (udmixed1, Windows x86_64 CUDA 13, `sm_86`)  
+Engine: `0.1.59.2` (udmixed2, Windows x86_64 CUDA 13, `sm_86`)  
 Status: unofficial fork  
 Full history: [CHANGELOG.md](CHANGELOG.md)
 
 ## Changes in this release
 
-- Support for the DeepSeek-V4.1-Flash 1214 Unsloth weight sets:
-  - `1214-UD-IQ1_S`
-  - `1214-UD-IQ1_M`
-  - `1214-UD-IQ2_XXS`
-  - `1214-UD-Q2_K_XL`
-  - `1214-UD-IQ3_XXS`
-  - `1214-UD-IQ3_S`
-  - `1214-UD-Q3_K_XL`
-  - `1214-UD-Q4_K_XL`
-- Support for the DeepSeek-V4.1-Flash 1017 Unsloth weight sets:
-  - `UD-IQ2_XXS`
-  - `UD-Q2_K_XL`
-- GUI Surface and Client optimized.
+- Engine fixes, now the engine can correctly load and run engram shards with Q5_K, Q8_0, and BF16 quants.
+- v0.1.59.2 engine support added.
 - README files updated.
-
-
-This build includes the client and engine-routing changes first released in dsworkstation.1.
 
 ## Assets
 
 GitHub release assets are limited to these two files:
 
 ```text
-Strata-0.2.13-dsworkstation.2-windows-x64-setup.exe
-Strata-0.2.13-dsworkstation.1-engine-0.1.59.1-windows-x86_64-cuda-cuda13.zip
+Strata-0.2.13-dsworkstation.3-windows-x64-setup.exe
+Strata-0.2.13-dsworkstation.3-engine-0.1.59.2-windows-x86_64-cuda-cuda13.zip
 ```
 
 SHA-256:
 
 ```text
-C2357FCE6FBEF4071D5FB37BCCDFE27B128A2DCE6BB631CA19264BD6F96D8717  Strata-0.2.13-dsworkstation.2-windows-x64-setup.exe
-EC133767E232EBD7C54912B7B837248E6D6832BA1071BCBA43308F74CA640B90  Strata-0.2.13-dsworkstation.1-engine-0.1.59.1-windows-x86_64-cuda-cuda13.zip
+35FBD38A3ECCD8CA363F74067A97AAA774A5A82BFB7702B60D6F2C77AAC311EB  Strata-0.2.13-dsworkstation.3-windows-x64-setup.exe
+0B2820669542EC01D8F7003CBDDA007E1308D2251EC51C003F7D65338191B3C2  Strata-0.2.13-dsworkstation.3-engine-0.1.59.2-windows-x86_64-cuda-cuda13.zip
 ```
 
-The engine package is unchanged from dsworkstation.1 and therefore keeps its original filename. No source ZIP, minimal patch or checksum file is included as a release asset.
+The engine package is version `0.1.59.2` (`udmixed2`), introduced in dsworkstation.3, and therefore uses the dsworkstation.3 engine filename. No source ZIP, minimal patch or checksum file is included as a release asset.
 
 ## Installation
 
-1. Run `Strata-0.2.13-dsworkstation.2-windows-x64-setup.exe`.
-2. If the engine is not installed, install `Strata-0.2.13-dsworkstation.1-engine-0.1.59.1-windows-x86_64-cuda-cuda13.zip` through Settings → Engine.
+1. Run `Strata-0.2.13-dsworkstation.3-windows-x64-setup.exe`.
+2. If the engine is not installed, install `Strata-0.2.13-dsworkstation.3-engine-0.1.59.2-windows-x86_64-cuda-cuda13.zip` through Settings → Engine.
 3. Start Strata and select the DeepSeek-V4.1-Flash 1017 or 1214 model and quantization to download or load.
 4. Obtain model weights from their publishers and comply with their licences. Model weights are not redistributed in this release.
-
-## Validation
-
-- Test workstation: Windows 10.0.19045, 4 × NVIDIA GeForce RTX 3080 20 GB, 256 GB RAM, CUDA 13.
-- Manual loading of the added 1017 and 1214 UD weight sets was checked on the test workstation, along with the DeepSeek version menu order.
-- Earlier 1017 UD-IQ3_XXS, UD-IQ3_S and UD-Q3_K_XL benchmark results are recorded in the README.
-- 1214 compatibility with the current engine was confirmed before this release.
 
 ## Known limitations
 
