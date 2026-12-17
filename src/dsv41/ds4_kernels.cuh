@@ -18,6 +18,49 @@ namespace strata::ds4 {
 constexpr int kWin = 16;      // tokens a window takes at most (the EXL3 GEMV's activations per job)
 constexpr int kPicks = 8;     // routed experts a token can take at most
 
+// The Engram row layouts the pack may carry.  The first four are the original formats; the last three are the
+// ggml Q5_K/Q8_0 and plain BF16 tables in the 1214/1017 repositories.  Keep their numeric values: the reader's
+// per-layer eg_fmt and the device kernels switch on them.
+enum EngramFmt : int {
+    kEngramMxFP8 = 0,
+    kEngramQ6K = 1,
+    kEngramIQ4NL = 2,
+    kEngramLegacyFP8 = 3,
+    kEngramQ5K = 4,
+    kEngramQ8_0 = 5,
+    kEngramBF16 = 6,
+};
+inline constexpr size_t engram_scale_bytes(int hd) { return (size_t) hd / 32; }
+inline constexpr size_t engram_raw_code_bytes(int fmt, int hd) {
+    switch (fmt) {
+        case kEngramQ6K: return (size_t) (hd / 256) * 210;
+        case kEngramIQ4NL: return (size_t) (hd / 32) * 18;
+        case kEngramQ5K: return (size_t) (hd / 256) * 176;
+        case kEngramQ8_0: return (size_t) (hd / 32) * 34;
+        case kEngramBF16: return (size_t) hd * 2;
+        default: return (size_t) hd;   // MXFP8 and the old FP8+scale pack keep their code bytes in hd
+    }
+}
+inline constexpr size_t engram_code_slot(int fmt, int hd) {
+    const size_t raw = engram_raw_code_bytes(fmt, hd);
+    return raw > (size_t) hd ? raw : (size_t) hd;
+}
+inline constexpr size_t engram_row_bytes(int fmt, int hd) {
+    return engram_code_slot(fmt, hd) + engram_scale_bytes(hd);
+}
+inline constexpr bool engram_hd_ok(int fmt, int hd) {
+    switch (fmt) {
+        case kEngramQ6K:
+        case kEngramQ5K: return hd > 0 && hd % 256 == 0;
+        case kEngramIQ4NL:
+        case kEngramQ8_0: return hd > 0 && hd % 32 == 0;
+        case kEngramMxFP8:
+        case kEngramLegacyFP8:
+        case kEngramBF16: return hd > 0;
+        default: return false;
+    }
+}
+
 /// The caches' rows: DeepSeek's own roundings kept as codes and scales - lossless, the values are on those grids already
 /// (the numbers are Finish::quant's; a finish with that quant and a pdst writes the format), a row of d values in
 /// kv_row_bytes(fmt, d) bytes, padded to 16 (the hand-offs copy 16-byte units):
@@ -183,15 +226,17 @@ struct RingBatch {
 };
 void ring_restore_batch(const RingBatch& b, int64_t p0, int n, int keep, int T, int d, cudaStream_t s);
 
-/// Engram.  rows: n rows of hd values -> out F32 [n * hd].  fmt, the pack's row layout: 0 FP8 E4M3 values with E8M0
-/// scales (scales: n x (hd / 32)); 1 ggml Q6_K superblocks (hd / 256 of 210 bytes at the start of each row's hd bytes;
-/// no scales), decoded as ggml's dequantize_row_q6_K; 2 ggml IQ4_NL blocks (hd / 32 of 18 bytes, an fp16 d and 16
-/// nibble bytes at the start of each row's hd bytes; no scales), decoded as ggml's dequantize_row_iq4_nl.
-void engram_dequant(const uint8_t* rows, const uint8_t* scales, int n, int hd, float* out, cudaStream_t s, int fmt = 0);
+/// Engram.  rows: n rows of hd values -> out F32 [n * hd].  fmt, the pack's row layout: 0 MXFP8 (32 E4M3 codes with
+/// an E8M0 scale outside the row; scales: n x (hd/32)); 1 Q6_K (210 bytes a 256); 2 IQ4_NL (18 bytes a 32);
+/// 3 the old FP8+scale pack; 4 Q5_K (176 bytes a 256); 5 Q8_0 (34 bytes a 32); 6 plain BF16 (2 bytes a value).
+/// row_bytes is the code slot in each row (engram_code_slot(fmt, hd)); Q6_K/IQ4_NL/Q5_K/Q8_0/BF16 carry their
+/// scales inside the code bytes.  Only MXFP8 and the legacy format use the separate scales array.
+void engram_dequant(const uint8_t* rows, const uint8_t* scales, int n, int hd, size_t row_bytes, float* out,
+                    cudaStream_t s, int fmt = 0);
 /// The same over the host's per-token layout (a chunk): token t's cols rows, then their scales, `per` bytes a token;
-/// T tokens -> out F32 [T * cols][hd].
-void engram_dequant_tok(const uint8_t* src, size_t per, int cols, int T, int hd, float* out, cudaStream_t s,
-                        int fmt = 0);
+/// T tokens -> out F32 [T * cols][hd].  row_bytes is the code slot from engram_code_slot(fmt, hd).
+void engram_dequant_tok(const uint8_t* src, size_t per, int cols, int T, int hd, size_t row_bytes, float* out,
+                        cudaStream_t s, int fmt = 0);
 /// h[t][k] += gate[t][k] * value[t] with the gate from the normalized dot of h[t][k] * w[k] * key[t][k]
 /// (kv[t] = [key hc x dim | value dim]).
 void engram_gate(float* h, const float* kv, const float* w, int hc, int dim, int T, float eps, cudaStream_t s);
