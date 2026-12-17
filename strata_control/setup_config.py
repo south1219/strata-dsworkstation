@@ -633,8 +633,8 @@ def dsv41_config_for(inp: Dsv41Inputs, lib) -> Dsv41Config:
     dsv41_prefill_chunk_args = lib.dsv41_prefill_chunk_args
     dsv41_vision_reserve_args = lib.dsv41_vision_reserve_args
     home = lib.home
-    # Minimal UD patch: every DeepSeek-V4.1 run config uses the udmixed 0.1.59.1 engine.
-    _ud_engine = home() / "engine-dsv41" / "0.1.59.1-windows-x86_64-cuda-cuda13"
+    # Minimal UD patch: every DeepSeek-V4.1 run config uses the udmixed 0.1.59.2 engine.
+    _ud_engine = home() / "engine-dsv41" / "0.1.59.2-windows-x86_64-cuda-cuda13"
     _ud_exe = _ud_engine / "strata-dsv41.exe"
     if _ud_exe.is_file():
         exe = _ud_exe
