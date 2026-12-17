@@ -17,14 +17,14 @@ Strata官方在0.2.13版本（0.1.59版本引擎）后已经停止了对deepseek
 
 本fork提供编译的完整客户端安装包，包含：
 
-- [Strata-0.2.13-dsworkstation.2-windows-x64-setup.exe](https://github.com/south1219/strata-dsworkstation/releases/latest/download/Strata-0.2.13-dsworkstation.2-windows-x64-setup.exe)：客户端安装包，包含host、control、node、harness。
-- [Strata-0.2.13-dsworkstation.1-engine-0.1.59.1-windows-x86_64-cuda-cuda13.zip](https://github.com/south1219/strata-dsworkstation/releases/latest/download/Strata-0.2.13-dsworkstation.1-engine-0.1.59.1-windows-x86_64-cuda-cuda13.zip)：引擎包，包含用于运行Deepseek v4.1 flash多种量化版本的引擎组件。
+- [Strata-0.2.13-dsworkstation.3-windows-x64-setup.exe](https://github.com/south1219/strata-dsworkstation/releases/latest/download/Strata-0.2.13-dsworkstation.3-windows-x64-setup.exe)：客户端安装包，包含host、control、node、harness。
+- [Strata-0.2.13-dsworkstation.3-engine-0.1.59.2-windows-x86_64-cuda-cuda13.zip](https://github.com/south1219/strata-dsworkstation/releases/latest/download/Strata-0.2.13-dsworkstation.3-engine-0.1.59.2-windows-x86_64-cuda-cuda13.zip)：引擎包，包含用于运行Deepseek v4.1 flash多种量化版本的引擎组件。
 
 ## 安装方式
 
-- 运行 `Strata-0.2.13-dsworkstation.2-windows-x64-setup.exe`。
-- 通过客户端的引擎文件安装流程安装 `Strata-0.2.13-dsworkstation.1-engine-0.1.59.1-windows-x86_64-cuda-cuda13.zip`，或把该文件夹放到 Strata 组件引擎目录下。
-- 启动 Strata，为 DeepSeek 模型选择 0.1.59.1 引擎。
+- 运行 `Strata-0.2.13-dsworkstation.3-windows-x64-setup.exe`。
+- 通过客户端的引擎文件安装流程安装 `Strata-0.2.13-dsworkstation.3-engine-0.1.59.2-windows-x86_64-cuda-cuda13.zip`，或把该文件夹放到 Strata 组件引擎目录下。
+- 启动 Strata，为 DeepSeek 模型选择 0.1.59.2 引擎。
 
 ### 支持的模型版本
 
@@ -94,23 +94,24 @@ python -m compileall strata_control
 
 ```text
 python packaging/package_engine.py --src <engine-folder> ^
-  --backend cuda --version 0.1.59.1 --platform windows-x86_64 ^
+  --backend cuda --version 0.1.59.2 --platform windows-x86_64 ^
   --arch sm_86 --min-driver nvidia=580.65 --variant cuda13 ^
-  --build-id udmixed1 --entrypoint strata-dsv41.exe --out <out-dir>
+  --build-id udmixed2 --entrypoint strata-dsv41.exe --out <out-dir>
 python packaging/package_engine.py --verify <package-folder>
 ```
 
 ## 测试
 
-该release对于Unsloth UD-IQ3_XXS/IQ3-S/Q3-K-XL量化等级权重文件的运行已进行过测试。
+该release对于1017模型的UD-IQ3_XXS/IQ3-S/Q3-K-XL与1214模型的Q3-K-XL量化等级权重文件的运行已进行过测试。
 
-- 测试电脑配置为：i9-10980XE/256MB DDR4 2133MHz/Nvidia Geforce RTX 3080 20GB * 4（PCI Express 3.0 x8接口）
+- 测试电脑配置为：i9-10980XE/256GB DDR4 2133MHz/Nvidia Geforce RTX 3080 20GB * 4（PCI Express 3.0 x8接口）
 
 |模型|预填充|解码|
 |---|---|---|
 |UD-IQ3_XXS|133tps|9.7tps|
 |UD-IQ3_S|129tps|8.3tps|
 |UD-Q3_K_XL|112tps|7.5tps|
+|1214-UD-Q3_K_XL|109tps|9.7tps|
 
 ## 硬件兼容性
 
