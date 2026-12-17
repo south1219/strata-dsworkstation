@@ -2,9 +2,22 @@
 
 All notable changes to `strata-dsworkstation` are recorded here.
 
-The fork is based on upstream Strata `0.2.13` and uses engine `0.1.59.1`. The
+The fork is based on upstream Strata `0.2.13` and uses engine `0.1.59.2`. The
 fork release revision is shown in the heading; the internal application version
 remains `0.2.13`.
+
+## v0.2.13-dsworkstation.3 
+
+### Changed
+
+- Engine fixes, now the engine can correctly load and run engram shards with Q5_K, Q8_0, and BF16 quants.
+- v0.1.59.2 engine support added.
+- README files updated.
+
+### Assets
+
+- `Strata-0.2.13-dsworkstation.3-windows-x64-setup.exe`
+- `Strata-0.2.13-dsworkstation.3-engine-0.1.59.2-windows-x86_64-cuda-cuda13.zip`
 
 ## v0.2.13-dsworkstation.2 
 
