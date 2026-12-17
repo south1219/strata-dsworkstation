@@ -16,14 +16,14 @@ After version 0.2.13 (engine 0.1.59), official Strata stopped supporting the Dee
 
 This fork provides a compiled full client installer containing:
 
-- [Strata-0.2.13-dsworkstation.2-windows-x64-setup.exe](https://github.com/south1219/strata-dsworkstation/releases/latest/download/Strata-0.2.13-dsworkstation.2-windows-x64-setup.exe): the client installer, containing host, control, node and harness.
-- [Strata-0.2.13-dsworkstation.1-engine-0.1.59.1-windows-x86_64-cuda-cuda13.zip](https://github.com/south1219/strata-dsworkstation/releases/latest/download/Strata-0.2.13-dsworkstation.1-engine-0.1.59.1-windows-x86_64-cuda-cuda13.zip): the engine package, containing the engine components for running multiple quantization versions of DeepSeek V4.1 Flash.
+- [Strata-0.2.13-dsworkstation.3-windows-x64-setup.exe](https://github.com/south1219/strata-dsworkstation/releases/latest/download/Strata-0.2.13-dsworkstation.3-windows-x64-setup.exe): the client installer, containing host, control, node and harness.
+- [Strata-0.2.13-dsworkstation.3-engine-0.1.59.2-windows-x86_64-cuda-cuda13.zip](https://github.com/south1219/strata-dsworkstation/releases/latest/download/Strata-0.2.13-dsworkstation.3-engine-0.1.59.2-windows-x86_64-cuda-cuda13.zip): the engine package, containing the engine components for running multiple quantization versions of DeepSeek V4.1 Flash.
 
 ## Installation
 
-- Run `Strata-0.2.13-dsworkstation.2-windows-x64-setup.exe`.
-- Install `Strata-0.2.13-dsworkstation.1-engine-0.1.59.1-windows-x86_64-cuda-cuda13.zip` through the client's engine-file installation flow, or place the folder in the Strata component engine directory.
-- Start Strata and select the 0.1.59.1 engine for DeepSeek models.
+- Run `Strata-0.2.13-dsworkstation.3-windows-x64-setup.exe`.
+- Install `Strata-0.2.13-dsworkstation.3-engine-0.1.59.2-windows-x86_64-cuda-cuda13.zip` through the client's engine-file installation flow, or place the folder in the Strata component engine directory.
+- Start Strata and select the 0.1.59.2 engine for DeepSeek models.
 
 ### Supported models
 
@@ -94,15 +94,15 @@ Generate the standalone component ZIP with:
 
 ```text
 python packaging/package_engine.py --src <engine-folder> ^
-  --backend cuda --version 0.1.59.1 --platform windows-x86_64 ^
+  --backend cuda --version 0.1.59.2 --platform windows-x86_64 ^
   --arch sm_86 --min-driver nvidia=580.65 --variant cuda13 ^
-  --build-id udmixed1 --entrypoint strata-dsv41.exe --out <out-dir>
+  --build-id udmixed2 --entrypoint strata-dsv41.exe --out <out-dir>
 python packaging/package_engine.py --verify <package-folder>
 ```
 
 ## Testing
 
-This release has been tested with the Unsloth UD-IQ3_XXS, UD-IQ3_S and UD-Q3_K_XL quantization levels.
+This release has been tested with the 1017 UD-IQ3_XXS, UD-IQ3_S, UD-Q3_K_XL and 1214 UD-Q3_K_XL quants.
 
 - Test computer: i9-10980XE / 256 GB DDR4 2133 MHz / NVIDIA GeForce RTX 3080 20 GB × 4 (PCI Express 3.0 x8).
 
@@ -111,6 +111,7 @@ This release has been tested with the Unsloth UD-IQ3_XXS, UD-IQ3_S and UD-Q3_K_X
 | UD-IQ3_XXS | 133 tps | 9.7 tps |
 | UD-IQ3_S | 129 tps | 8.3 tps |
 | UD-Q3_K_XL | 112 tps | 7.5 tps |
+| 1214-UD-Q3_K_XL | 109 tps | 9.7 tps |
 
 ## Hardware compatibility
 
@@ -134,4 +135,3 @@ This repository is an unofficial fork release, not an upstream pull request. Do 
 ## Version history
 
 See [CHANGELOG.md](CHANGELOG.md) for the full history, and [RELEASE-NOTES.md](RELEASE-NOTES.md) for the current release notes and asset SHA-256 hashes.
-
