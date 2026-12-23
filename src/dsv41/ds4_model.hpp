@@ -15,6 +15,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <utility>
 #include <memory>
@@ -22,6 +23,14 @@
 #include <vector>
 
 namespace strata::ds4 {
+
+// 0.1.59.3: the helper-only DSpark path is experimental and disabled by default.  The
+// environment switch is a release safety valve: it only permits the existing explicit
+// --hetero-tp auto + --dspark on + --dspark-helper on combination, it does not enable it.
+inline bool dspark_helper_experimental_enabled() {
+    const char* v = std::getenv("DS4_DSPARK_HELPER_EXPERIMENTAL");
+    return v != nullptr && std::atoi(v) != 0;
+}
 
 struct Options {
     std::string pack;                 // <model>/maya-ds4
@@ -58,8 +67,19 @@ struct Options {
     float dspark_conf = 0.5f;         // a draft is verified while its confidence (sigmoid) is at least this
     // tensor parallelism: runs of tp GPUs of one kind (the same memory) take the same layers, each a share of the
     // heads, of the output projection and of every expert's FFN, summed through host-mapped memory (a GPU unlike the
-    // next stays alone); tp > 1 runs with threads (--tp 1 --threads off: one host thread, layer split only)
+    // next stays alone); tp > 1 runs with threads (--tp 1 --threads off: one host thread, layer split only).
+    // A GGUF with no explicit --tp picks tp=N for N = 2, 4 or 8 visible GPUs (adapted whole-block FFN shares), and
+    // tp=1 layer split for other counts.  An explicit --tp keeps the requested width and the same adapted shares.
     int tp = 2;
+    bool tp_explicit = false;         // --tp was given; otherwise the device count chooses 2/4/8 or layer split
+    // v1 experimental hetero planner (--hetero-tp auto): without an explicit --tp, split equal-VRAM
+    // devices into 8/4/2/1 TP groups.  Off: the original auto above.
+    bool hetero_tp = false;
+    // v1 EXPERIMENTAL, DISABLED in 0.1.59.3: requires DS4_DSPARK_HELPER_EXPERIMENTAL=1 plus
+    // --hetero-tp auto and explicit --dspark on; a singleton TP group holds the DSpark blocks
+    // only (no trunk layers in v1).
+    bool dspark_helper = false;
+    bool dspark_on_explicit = false;  // --dspark on was given (not auto/off/none); helper-only requires this
     bool threads = false;             // a host thread per GPU enqueues its layers (the hand-offs host-mapped)
     // prompts in chunks of this many tokens through each layer at once (threads): the GEMMs on the tensor cores, the
     // CPU lane's experts streamed to the GPUs a chunk at a time instead of computed on the host; 0: windows of 16;

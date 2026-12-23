@@ -8,12 +8,15 @@ file Strata runs, pinned in setup.py) is 508.4 GB in nine shards:
   the n-gram table (Engram)  202.8 GB   MXFP8, shard 8: read from the SSD, a few rows a token, never held in memory
 
 so the memory the model needs is the experts and the dense weights, 305.6 GB, with the n-gram table left out.  strata-dsv41
-(src/dsv41) puts the dense weights and as many experts as the cards hold in graphics memory, one block of layers on each
-card, and computes the rest of the experts on the CPU, reading them in place from the model's files (the page cache).
+(src/dsv41) puts the dense weights and as many experts as the cards hold in graphics memory and computes the rest of the
+experts on the CPU, reading them in place from the model's files (the page cache).  Its default split is the engine's
+choice: with no --tp, a GGUF on 2, 4 or 8 cards shares every layer across those cards; other card counts (or a shape
+the engine cannot divide) fall back to whole layers on each card.
 
 Measured (r9700, 4 x Radeon AI PRO R9700 32 GB, 251 GB RAM, 2026-10-20, f-dsv41-port 01389205e): per card 3.4-4.7 GB of dense
 weights, 28.5-29.8 GB of experts (1,505-1,575 of its 3,840), ~0.6 GB free; 6,197 experts (116.5 GB) in graphics memory and
-9,163 (172.3 GB) on the CPU lane; --tp 2: prompts 143-181 tokens a second (3K prompts), answers 25-31 tokens a second.  Pure functions, no I/O:
+9,163 (172.3 GB) on the CPU lane; an older build with --tp 2: prompts 143-181 tokens a second (3K prompts), answers
+25-31 tokens a second.  Pure functions, no I/O:
 setup.py, tools/strata_mcp.py and strata_cli/launch import it.  Recommend, never force: nothing here refuses a computer.
 """
 
@@ -48,7 +51,8 @@ SPARE_FITS_GB = 4.0                   # RAM left beyond the CPU lane's experts b
 DISK_HEADROOM_GB = 6.0                # the pack folder (hash tables, tokenizer) and room to work
 SMALLEST_CARD_GB = 8.0                # a card under this adds little: the dense weights alone are ~4 GB of it per card of four
 MEASURED = ("4 x Radeon AI PRO R9700 (32 GB) with 251 GB of RAM: prompts of 3,000 tokens read at 143-181 tokens a second, answers "
-            "at 25-31 tokens a second (--tp 2); one answer at a time")
+            "at 25-31 tokens a second with --tp 2 on the earlier engine; the 0.1.59.3 automatic split is not measured here; "
+            "one answer at a time")
 
 
 # The two official ISTA-DAS sets (ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-GGUF, setup.py DSV41_ISTA_FILES): 4 shards each (the experts as IQ1_M / IQ2 / IQ3 types, the
@@ -422,19 +426,23 @@ def split_layers(weights: list[float], layers: int = LAYERS) -> list[tuple[int, 
 
 
 def tp_for(n_cards: int, cards: list[dict] | None = None) -> int:
-    """--tp for this many cards.  Pairs of cards sharing each layer's matrices (--tp 2, the engine's default for two or more cards) were
-    measured 2x faster for prompts than a plain layer split on the first rig; on four AMD Radeon AI PRO R9700 cards the plain layer split
-    (--tp 1) is faster for both: 8K prompt 370 against 196 tokens a second and 32 against 29 for answers (2026-10-23, r9700), so the ISTA-DAS plans give four
-    or more AMD cards 1 (cards passed); the Unsloth plan is unmeasured and keeps 2.  Two and three cards keep 2 (two R9700: prompts 220 against 140, answers slower; not changed).
-    (The engine's own check refuses 4 - 576 is not a multiple of 128 - and drops to 2.)"""
-    if n_cards >= 4 and cards and all(str(c.get("vendor") or "").lower() == "amd" for c in cards):
-        return 1
-    return 2 if n_cards >= 2 else 1
+    """The width predicted for the 0.1.59.3 DeepSeek engine's own default (the client writes no --tp).
+
+    The engine chooses TP=N for a GGUF on 2, 4 or 8 visible cards; other counts start as a layer split (tp 1).
+    It also checks the model's geometry and can lower the width.  `cards` stays in the signature for callers that
+    passed it, but the new default does not choose by vendor.  This number is for the plan's words/estimates only;
+    the engine makes the actual choice at load.
+    """
+    return n_cards if n_cards in (2, 4, 8) else 1
 
 
-def _tp_args(n_cards: int, tp: int) -> list[str]:
-    """The engine's --tp when it is not the engine's own pick: it takes 2 with two or more cards when told nothing, so 1 is written out."""
-    return ["--tp", str(tp)] if tp > 1 or n_cards >= 2 else []
+def _default_tp_line(n_cards: int, tp: int) -> str:
+    """The plan text beside the engine's own TP default (no --tp is written by the client)."""
+    if tp > 1:
+        return (f"{n_cards} cards: the engine's default shares every layer across {tp} cards (TP{tp}); no --tp is written. "
+                "It checks the model shape and may choose a narrower split.")
+    return (f"{n_cards} cards: the engine's default keeps whole layers on each card (layer split) "
+            "for this card count; no --tp is written.")
 
 
 def _plan_ista(model: str, cards: list[dict] | None, ram_gb: float | None, disk_free_gb: float | None, context: int,
@@ -499,13 +507,13 @@ def _plan_ista(model: str, cards: list[dict] | None, ram_gb: float | None, disk_
         out["vram_experts_gb"] = _round1(in_vram * res_gb)
         out["cpu_experts_gb"] = _round1(max(0.0, v["experts_gb"] - in_vram * res_gb))
         out["tp"] = tp_for(n, keep)
-        out["args"] = _tp_args(n, out["tp"])
+        out["args"] = []
         names = " + ".join(f"{c['name'] or 'card ' + str(c['index'])} ({c['vram_gb']:.0f} GB)" for c in out["cards"])
         lines.append(f"Graphics memory: {names}. About {in_vram:,} of the {n_experts:,} experts ({out['vram_experts_gb']:.0f} GB) stay on "
                      f"the card{'s' if n > 1 else ''}; the other {n_experts - in_vram:,} ({out['cpu_experts_gb']:.0f} GB) are computed on the "
                      "CPU from RAM, and the ones RAM cannot hold are read from the SSD when a word needs them.")
-        if n >= 2 and out["tp"] == 2:
-            lines.append("Two cards share each layer's matrices (--tp 2): measured about twice as fast at reading prompts.")
+        if n >= 2:
+            lines.append(_default_tp_line(n, out["tp"]))
         if ram_gb:
             all_cached = out["cpu_experts_gb"] + REST_RAM_GB
             out["ram_needed_gb"] = _round1(all_cached)
@@ -627,8 +635,10 @@ def plan(cards: list[dict] | None, ram_gb: float | None, disk_free_gb: float | N
     (ISTA_SETS: "IST-DAS-2.00bpw" / "IST-DAS-2.25bpw" / "IST-DAS-1.75bpw") gets its own numbers; None or "UD-Q8_K_XL" is Unsloth's 508 GB set.
 
     Keys: cards (per card: index, name, vram_gb, layers, dense_gb, experts_gb, experts), experts_in_vram, experts_total, vram_experts_gb,
-    cpu_experts_gb, ram_needed_gb, spill_gb, spare_ram_gb, verdict (fits / tight / spills / unknown / no_card), tp, args,
+    cpu_experts_gb, ram_needed_gb, spill_gb, spare_ram_gb, verdict (fits / tight / spills / unknown / no_card),
+    tp (the width predicted for the engine's own default), args (empty: 0.1.59.3 chooses --tp itself),
     download_gb, engram_gb, disk_need_gb, disk_ok, lines (plain words, one idea each), warnings (the risks, plainly), measured.
+    `cards[].layers` is the layer-split estimate kept for the memory arithmetic; when tp>1 it is not the actual layout.
     On a unified-memory APU (Ryzen AI Max, gfx1151) the plan counts one pool: also `uma: True` and `streamed_gb` (the experts
     read from the SSD), tp 1 and no args (nothing to split between cards)."""
     if variant(model):
@@ -683,7 +693,7 @@ def plan(cards: list[dict] | None, ram_gb: float | None, disk_free_gb: float | N
         out["vram_experts_gb"] = _round1(in_vram * EXPERT_GB)
         out["cpu_experts_gb"] = _round1(EXPERTS_GB - in_vram * EXPERT_GB)
         out["tp"] = tp_for(n)
-        out["args"] = ["--tp", str(out["tp"])] if out["tp"] > 1 else []
+        out["args"] = []
         if ram_gb:
             needed = out["cpu_experts_gb"] + REST_RAM_GB
             spare = float(ram_gb) - needed
@@ -706,13 +716,18 @@ def plan(cards: list[dict] | None, ram_gb: float | None, disk_free_gb: float | N
                          f"and {c['experts']:,} of the {EXPERTS:,} experts ({c['experts_gb']:.0f} GB) go in its memory, the other "
                          f"{EXPERTS - c['experts']:,} experts ({out['cpu_experts_gb']:.0f} GB) are computed on the CPU from RAM.")
         else:
-            blocks = "  |  ".join(f"card {c['index']}: layers {c['layers'][0]}-{c['layers'][1]}" for c in out["cards"])
-            lines.append(f"{n} cards, one block of layers on each ({blocks}); the engine balances the split. On each card "
-                         f"~{out['cards'][0]['dense_gb']:.1f} GB of dense weights and ~{out['cards'][0]['experts_gb']:.0f} GB of experts "
-                         f"(about {out['cards'][0]['experts']:,}); in all {in_vram:,} of {EXPERTS:,} experts ({out['vram_experts_gb']:.0f} GB) "
-                         f"are in graphics memory.")
-            lines.append("Two cards share each layer's matrices (--tp 2): measured about twice as fast at reading prompts as a plain "
-                         "split of the layers.")
+            lines.append(_default_tp_line(n, out["tp"]))
+            if out["tp"] > 1:
+                lines.append(f"On each card "
+                             f"~{out['cards'][0]['dense_gb']:.1f} GB of dense weights and ~{out['cards'][0]['experts_gb']:.0f} GB of experts "
+                             f"(about {out['cards'][0]['experts']:,}); in all {in_vram:,} of {EXPERTS:,} experts ({out['vram_experts_gb']:.0f} GB) "
+                             f"are in graphics memory.")
+            else:
+                blocks = "  |  ".join(f"card {c['index']}: layers {c['layers'][0]}-{c['layers'][1]}" for c in out["cards"])
+                lines.append(f"One block of layers on each ({blocks}); the engine balances the split. On each card "
+                             f"~{out['cards'][0]['dense_gb']:.1f} GB of dense weights and ~{out['cards'][0]['experts_gb']:.0f} GB of experts "
+                             f"(about {out['cards'][0]['experts']:,}); in all {in_vram:,} of {EXPERTS:,} experts ({out['vram_experts_gb']:.0f} GB) "
+                             f"are in graphics memory.")
         lines.append(f"The other {EXPERTS - in_vram:,} experts ({out['cpu_experts_gb']:.0f} GB) are computed on the CPU, read in place "
                      "from the model's files: they need that much free RAM to stay cached "
                      f"({out.get('ram_needed_gb', out['cpu_experts_gb'] + REST_RAM_GB):.0f} GB with {REST_RAM_GB:.0f} GB for the system and the engine).")
@@ -725,7 +740,7 @@ def plan(cards: list[dict] | None, ram_gb: float | None, disk_free_gb: float | N
         elif out["verdict"] == "fits":
             lines.append(f"That fits this computer ({ram_gb:.0f} GB of RAM, {out['spare_ram_gb']:.0f} GB to spare).")
         if n >= 2 and any(abs(float(c.get("vram_gb") or 0) - float(keep[0].get("vram_gb") or 0)) > 1 for c in keep):
-            lines.append("The cards are not the same size: the layers are shared in proportion to their memory.")
+            lines.append("The cards are not the same size: the engine balances the split for the cards it has.")
         if ignored:
             lines.append("Not used: " + "; ".join(f"{c.get('name') or 'a card'} ({c.get('why_ignored')})" for c in ignored) + ".")
         lines.append("Measured on " + MEASURED + ". Other computers are slower or faster by what their cards and RAM can hold; "
@@ -740,7 +755,12 @@ def plan(cards: list[dict] | None, ram_gb: float | None, disk_free_gb: float | N
 def _option(key: str, cards: list[dict], ram_gb: float | None, ctx: int, vendor: str | None, model: str | None = None) -> dict[str, Any]:
     p = plan(cards, ram_gb, None, ctx, vendor, model)
     names = " + ".join(gpu_fit._name(c) for c in cards)
-    label = f"{names} + RAM" if len(cards) == 1 else f"{names} + RAM (layers shared, --tp {p['tp']})"
+    if len(cards) == 1:
+        label = f"{names} + RAM"
+    elif p["tp"] > 1:
+        label = f"{names} + RAM (engine default TP{p['tp']})"
+    else:
+        label = f"{names} + RAM (layer split)"
     words = {"fits": f"fits: {p['experts_in_vram']:,} of {p['experts_total']:,} experts in graphics memory, the rest computed on the CPU "
                      f"({p.get('ram_needed_gb', 0):.0f} GB of RAM)",
              "tight": f"fits, but tight: RAM left over is under {SPARE_FITS_GB:.0f} GB",
@@ -749,7 +769,7 @@ def _option(key: str, cards: list[dict], ram_gb: float | None, ctx: int, vendor:
     return {"key": key, "cards": [c.get("index") for c in cards], "label": label, "verdict": p["verdict"], "summary": f"{label}: {words}",
             "words": words, "vram_gb": _round1(sum(float(c.get("vram_gb") or 0) for c in cards)), "spill_gb": p.get("spill_gb", 0.0),
             "ram_use_gb": p.get("cpu_experts_gb", 0.0), "spare_ram_gb": p.get("spare_ram_gb", 0.0),
-            "notes": [l for l in p["lines"] if l.startswith(("One card", f"{len(cards)} cards", "Two cards share"))],
+            "notes": [l for l in p["lines"] if l.startswith(("One card", f"{len(cards)} cards"))],
             "recommended": False, "plan": p}
 
 

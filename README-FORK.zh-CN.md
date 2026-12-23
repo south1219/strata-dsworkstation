@@ -10,21 +10,20 @@
 
 ## 为什么需要这个 fork
 
-Strata官方在0.2.13版本（0.1.59版本引擎）后已经停止了对deepseek v4.1 flash模型的支持，
-一方面，客户端无法支持新发布的deepseek v4.1 flash 1214模型；另一方面，引擎无法支持Q3及以上的更高量化精度。本fork重写了引擎代码、针对Unsloth Q3/Q4级别的量化精度权重文件添加了支持，使之能够以GPU+CPU的混合部署方式运行。目前本fork已经对deepseek v4.1 flash 1214/1017模型，提供unsloth Q1/Q2/Q3/Q4等级的多种量化规格支持。
+Strata官方在0.2.13版本（0.1.59版本引擎）后一度停止了对deepseek v4.1 flash模型的支持。虽然在0.2.39当中加入了对新发布deepseek v4.1 flash 1214模型，但目前官方版本仍然仅支持ISTA Q1/Q2的几种低精度权重类型，无法支持Unsloth Q3及以上的更高量化精度。本fork重写了引擎代码、针对Unsloth Q3/Q4级别的量化精度权重文件添加了支持，并优化了多显卡并行方面的性能，使之能够以GPU+CPU的混合部署方式运行。目前本fork已经对deepseek v4.1 flash 1214/1017模型，提供unsloth Q1/Q2/Q3/Q4等级的多种量化规格支持。
 
 ## 包含的内容
 
 本fork提供编译的完整客户端安装包，包含：
 
-- [Strata-0.2.13-dsworkstation.3-windows-x64-setup.exe](https://github.com/south1219/strata-dsworkstation/releases/latest/download/Strata-0.2.13-dsworkstation.3-windows-x64-setup.exe)：客户端安装包，包含host、control、node、harness。
-- [Strata-0.2.13-dsworkstation.3-engine-0.1.59.2-windows-x86_64-cuda-cuda13.zip](https://github.com/south1219/strata-dsworkstation/releases/latest/download/Strata-0.2.13-dsworkstation.3-engine-0.1.59.2-windows-x86_64-cuda-cuda13.zip)：引擎包，包含用于运行Deepseek v4.1 flash多种量化版本的引擎组件。
+- [Strata-0.2.13-dsworkstation.4-windows-x64-setup.exe](https://github.com/south1219/strata-dsworkstation/releases/latest/download/Strata-0.2.13-dsworkstation.4-windows-x64-setup.exe)：客户端安装包，包含host、control、node、harness。
+- [Strata-0.2.13-dsworkstation.4-engine-0.1.59.3-windows-x86_64-cuda-cuda13.zip](https://github.com/south1219/strata-dsworkstation/releases/latest/download/Strata-0.2.13-dsworkstation.4-engine-0.1.59.3-windows-x86_64-cuda-cuda13.zip)：引擎包，包含用于运行Deepseek v4.1 flash多种量化版本的引擎组件。
 
 ## 安装方式
 
-- 运行 `Strata-0.2.13-dsworkstation.3-windows-x64-setup.exe`。
-- 通过客户端的引擎文件安装流程安装 `Strata-0.2.13-dsworkstation.3-engine-0.1.59.2-windows-x86_64-cuda-cuda13.zip`，或把该文件夹放到 Strata 组件引擎目录下。
-- 启动 Strata，为 DeepSeek 模型选择 0.1.59.2 引擎。
+- 运行 `Strata-0.2.13-dsworkstation.4-windows-x64-setup.exe`。
+- 通过客户端的引擎文件安装流程安装 `Strata-0.2.13-dsworkstation.4-engine-0.1.59.3-windows-x86_64-cuda-cuda13.zip`，或把该文件夹放到 Strata 组件引擎目录下。
+- 启动 Strata，为 DeepSeek 模型选择 0.1.59.3 引擎。
 
 ### 支持的模型版本
 
@@ -94,7 +93,7 @@ python -m compileall strata_control
 
 ```text
 python packaging/package_engine.py --src <engine-folder> ^
-  --backend cuda --version 0.1.59.2 --platform windows-x86_64 ^
+  --backend cuda --version 0.1.59.3 --platform windows-x86_64 ^
   --arch sm_86 --min-driver nvidia=580.65 --variant cuda13 ^
   --build-id udmixed2 --entrypoint strata-dsv41.exe --out <out-dir>
 python packaging/package_engine.py --verify <package-folder>
@@ -102,16 +101,14 @@ python packaging/package_engine.py --verify <package-folder>
 
 ## 测试
 
-该release对于1017模型的UD-IQ3_XXS/IQ3-S/Q3-K-XL与1214模型的Q3-K-XL量化等级权重文件的运行已进行过测试。
+该release对于1214模型的Q3-K-XL量化等级权重文件的运行已进行过测试。在测试中，最新版本的引擎表现出较之旧版而言更快的生成速度。
 
 - 测试电脑配置为：i9-10980XE/256GB DDR4 2133MHz/Nvidia Geforce RTX 3080 20GB * 4（PCI Express 3.0 x8接口）
 
-|模型|预填充|解码|
+|模型|引擎版本|解码速度|
 |---|---|---|
-|UD-IQ3_XXS|133tps|9.7tps|
-|UD-IQ3_S|129tps|8.3tps|
-|UD-Q3_K_XL|112tps|7.5tps|
-|1214-UD-Q3_K_XL|109tps|9.7tps|
+|1214-UD-Q3_K_XL|0.1.59.3|15.0tps|
+|1214-UD-Q3_K_XL|0.1.59.2|9.7tps|
 
 ## 硬件兼容性
 

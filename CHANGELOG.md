@@ -2,9 +2,28 @@
 
 All notable changes to `strata-dsworkstation` are recorded here.
 
-The fork is based on upstream Strata `0.2.13` and uses engine `0.1.59.2`. The
-fork release revision is shown in the heading; the internal application version
-remains `0.2.13`.
+The fork is based on upstream Strata `0.2.13` and uses engine `0.1.59.3`. The
+fork release version is also the internal application version.
+
+## v0.2.13-dsworkstation.4
+
+### Changed
+
+- Engine `0.1.59.3`: adapted whole-block uneven full tensor parallel for GGUF;
+  automatic TP2/TP4/TP8 selection for 2/4/8 cards; hetero TP planner;
+  CPU-native chunked prefill enabled by default where its single-trunk-group
+  conditions are legal; DSpark helper-only kept experimental and disabled by
+  default; stale chunk/helper warnings corrected.
+- Client bug fixes.
+- DeepSeek planner no longer writes an explicit `--tp`: it now follows the engine's
+  own default split and updates its display text accordingly.
+- Added `--hetero-tp` and `--dspark-helper` to the DeepSeek argument pass-through
+  and help lists. The default chunk size policy is unchanged.
+
+### Assets
+
+- `Strata-0.2.13-dsworkstation.4-windows-x64-setup.exe`
+- `Strata-0.2.13-dsworkstation.4-engine-0.1.59.3-windows-x86_64-cuda-cuda13.zip`
 
 ## v0.2.13-dsworkstation.3 
 

@@ -9408,6 +9408,10 @@ def dsv41_prefill_chunk_args(cards, ram_gb) -> list:
     summation order changes, not the model: the repo's chunk-size KL check (1024 0.1705 / 2048 0.1692 / 4096 0.1688 / 8192 0.1695)
     shows no quality move.  Only where the shared pool has room; STRATA_DSV41_NO_BIG_CHUNK=1 leaves the engine's own choice.
 
+    This argument only sets the chunk size.  CPU-native chunk computation is the engine's own separate default decision
+    (dsv41_config_env below writes no DS4_CHUNK_CPU_NATIVE: the 0.1.59.3 engine enables it automatically when its plan
+    has exactly one trunk-owning group and the chunk is not on the flow path).
+
     A 16,384-token chunk on the 128 GB box (2026-10-26, engine 0.1.51, the same set, 1-2 runs a point): 8K 119.8 -> 119.4 (nothing,
     the set is read once a chunk either way), 16K 152.2 -> 158.6 (+4.2%), 32K 174.0 -> 179.7 (+3.3%), decode 17.21 -> 17.27
     (2+2 interleaved, unchanged) although the bigger chunk moves ~30% more experts to the CPU lane.  So a pool that holds this
@@ -9424,6 +9428,10 @@ def dsv41_prefill_chunk_args(cards, ram_gb) -> list:
 
 def dsv41_config_env(cards) -> dict:
     """Engine env settings for the DeepSeek engine on a unified-memory APU (Ryzen AI Max, gfx1151).
+
+    DS4_CHUNK_CPU_NATIVE is deliberately not written: with the 0.1.59.3 engine, unset means its own Auto rule
+    (on for exactly one trunk-owning group, off for ordinary multiple-trunk plans and on the flow path).  A
+    profile that must opt out until measured can set DS4_CHUNK_CPU_NATIVE=0 explicitly.
 
     DS4_ASYNC_T=4: the engine's windowed decode uses the mailbox ("async") path for windows up to this size, 8 by default.  On the
     128 GB Strix Halo the async path is slower than the synchronous one for the 6-row verify window: measured 2026-10-25 (2.00
@@ -11495,4 +11503,3 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         say("\nstopped.")
         sys.exit(1)
-

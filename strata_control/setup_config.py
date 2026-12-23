@@ -633,18 +633,13 @@ def dsv41_config_for(inp: Dsv41Inputs, lib) -> Dsv41Config:
     dsv41_prefill_chunk_args = lib.dsv41_prefill_chunk_args
     dsv41_vision_reserve_args = lib.dsv41_vision_reserve_args
     home = lib.home
-    # Minimal UD patch: every DeepSeek-V4.1 run config uses the udmixed 0.1.59.2 engine.
-    _ud_engine = home() / "engine-dsv41" / "0.1.59.2-windows-x86_64-cuda-cuda13"
-    _ud_exe = _ud_engine / "strata-dsv41.exe"
-    if _ud_exe.is_file():
-        exe = _ud_exe
-        lib_dirs = [str(_ud_engine)]
-    # ---- the moved lines (unchanged)
     # --dspark auto, never off: "off" still LOADS the drafter, and its 7 GB of experts take the graphics memory (found 2026-10-23);
     # auto keeps it unloaded when the experts are far larger than the card.  The RAM store sizes itself (--ssd-cache auto is the
     # engine's default), and <pack>/expert-profile.bin is read from the pack folder without a flag.  The layer-major chunked prompt
     # is the engine's own default (1024 on a single card whose cards hold most of the experts; its own choice for several); on a
     # unified-memory APU the chunk is written out instead (dsv41_prefill_chunk_args: 8,192 reads 11-15% faster there).
+    # 0.1.59.3: CPU-native chunk is also the engine's own default decision (no DS4_CHUNK_CPU_NATIVE env is written here);
+    # this function only optionally sets the chunk size for the APU.
     # --dspark-conf 0.65: the drafts' confidence floor (H100 replay, DSPARK-DEFAULTS.md: within 0.01-0.02 of the per-class best,
     # never below 0.3).  The engine has no flag for the draft block (3 in the same table): it reads the block size from the pack,
     # so only the floor is written.

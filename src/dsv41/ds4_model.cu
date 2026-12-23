@@ -153,6 +153,37 @@ void split128(int whole, int np, int p, int& off, int& n, int rot = 0) {
     n = 128 * blocks(p);
 }
 
+// Part p of np of `whole` (a multiple of `block`) in whole weight blocks, as even as they go.  The
+// GGUF experts use 256-value K-quant blocks and 32-value MXFP4 blocks; a layer's FFN may only be split
+// on its down matrix's block boundary.  A block that does not divide whole / np is assigned whole to
+// one member, starting at `rot`, the next member at rot+1, and so on.
+void split_blocks(int whole, int block, int np, int p, int& off, int& n, int rot = 0) {
+    const int b = whole / block, q = b / np, r = b % np;
+    auto blocks = [&](int i) { return q + (((i - rot) % np + np) % np < r ? 1 : 0); };
+    int at = 0;
+    for (int i = 0; i < p; ++i) at += blocks(i);
+    off = block * at;
+    n = block * blocks(p);
+}
+
+// CPU-native chunked prefill computes the CPU-lane experts on the host with the existing cpu_experts
+// entry instead of streaming them through the GPU rings.
+// 0.1.59.3 default: auto -- on when the plan has exactly one trunk-owning group.  DS4_CHUNK_CPU_NATIVE=0
+// opts out explicitly; any nonzero value requests it explicitly (and an ineligible plan is an error).
+enum class ChunkCpuNativeMode : uint8_t { Auto, Force, Off };
+static ChunkCpuNativeMode chunk_cpu_native_mode() {
+    static const ChunkCpuNativeMode mode = [] {
+        const char* v = std::getenv("DS4_CHUNK_CPU_NATIVE");
+        if (v == nullptr) return ChunkCpuNativeMode::Auto;
+        return std::atoi(v) != 0 ? ChunkCpuNativeMode::Force : ChunkCpuNativeMode::Off;
+    }();
+    return mode;
+}
+static bool chunk_cpu_native_active = false;
+static bool chunk_cpu_native_enabled() {
+    return chunk_cpu_native_active;
+}
+
 std::string read_file(const std::string& p) {
     std::ifstream f(p);
     std::stringstream ss;
@@ -1013,8 +1044,15 @@ struct Worker {
     }
 };
 
+enum class GroupRole : uint8_t {
+    Trunk,
+    DsparkHelperOnly,
+};
+
 struct Group {
     std::vector<int> mem;   // device indices, member order (member 0 the lead)
+    GroupRole role = GroupRole::Trunk;
+    bool owns_trunk = false;   // set after layer assignment: does this group own any trunk layer?
     ArGroup ar, arb;        // a window's all-reduces, a chunk's
     // the head group: the members' logits shares on their way to the lead, two slots (by seq), their flags and the
     // lead's acknowledgements (host-mapped)
@@ -1057,6 +1095,7 @@ struct Model::Impl {
     std::vector<Layer> L;
     std::vector<Src> srcs;
     std::vector<Group> groups;
+    int helper_group = -1;
     std::vector<std::unique_ptr<Worker>> workers;   // threads mode: one per device
     bool par = false;                 // threads mode (the windows: decode)
     mutable int all_gfx12 = -1;       // rdna4(): -1 not asked yet
@@ -2154,6 +2193,61 @@ struct Model::Impl {
         m.ld = q8 ? (int) bytes_of((size_t) k) : k;
         return true;
     }
+    // A Q8_0 (or BF16) shared-expert matrix at an explicit range of outputs (`cols`: rows at..at+w) or inputs
+    // (columns at..at+w).  The GGUF adapted full TP splits the shared expert on the same per-layer block boundaries
+    // as its routed FFN; mat_bf16 itself only takes an equal part/np split (the old full TP's even-share path).
+    bool mat_bf16_span(Dev& d, const std::string& pre, x3::Mat& m, std::string& err, size_t* acct,
+                       int at, int w, bool cols) {
+        const Tensor* t = pk.get(pre + ".weight");
+        if (t == nullptr) { err = pre + ": not in the pack"; return false; }
+        const bool q8 = t->dtype == "Q8_0";
+        if (!q8 && t->dtype != "BF16") {
+            err = pre + ": an uneven shared-expert split needs Q8_0 or BF16, got " + t->dtype;
+            return false;
+        }
+        if (t->shape.size() != 2) { err = pre + ": not a matrix"; return false; }
+        const int n = (int) t->shape[0], k = (int) t->shape[1];
+        const int whole = cols ? n : k;
+        if (at < 0 || w < 0 || at + w > whole) {
+            err = pre + ": slice [" + std::to_string(at) + "," + std::to_string(at + w) + ") outside " +
+                  std::to_string(whole);
+            return false;
+        }
+        auto bytes_of = [&](size_t v) -> size_t { return q8 ? v / 32 * gg::kQ8Bytes : v * 2; };
+        if (q8 && ((!cols && (at % 32 != 0 || w % 32 != 0)) || k % 32 != 0)) {
+            err = pre + ": Q8_0 inputs are not a whole block range";
+            return false;
+        }
+        const size_t rb = bytes_of((size_t) k);
+        std::vector<uint8_t> raw((size_t) n * rb);
+        if (t->bytes != raw.size() || !pk.read(*t, raw.data())) { err = pre + ": read failed"; return false; }
+        std::vector<uint8_t> p;
+        int out_n = n, out_k = k;
+        if (cols) {
+            p.assign(raw.begin() + (long) ((size_t) at * rb), raw.begin() + (long) ((size_t) (at + w) * rb));
+            out_n = w;
+        } else {
+            const size_t pb = bytes_of((size_t) w), off = bytes_of((size_t) at);
+            p.resize((size_t) n * pb);
+            for (int r = 0; r < n; ++r)
+                std::memcpy(p.data() + (size_t) r * pb, raw.data() + (size_t) r * rb + off, pb);
+            out_k = w;
+        }
+        uint8_t* dp = nullptr;
+        if (!dalloc(d, dp, p.size(), err, acct)) return false;
+        cudaSetDevice(d.id);
+        if (cudaMemcpy(dp, p.data(), p.size(), cudaMemcpyHostToDevice) != cudaSuccess) {
+            err = pre + ": H2D copy failed";
+            return false;
+        }
+        m = x3::Mat{};
+        m.fmt = q8 ? gg::kFmtQ8_0 : gg::kFmtBF16;
+        m.raw = dp;
+        m.k = out_k;
+        m.n = out_n;
+        m.ld = q8 ? (int) bytes_of((size_t) out_k) : out_k;
+        return true;
+    }
     // a Q8_0 tensor's values as F32 (host)
     static std::vector<float> q8_values(const uint8_t* q, size_t n) {
         std::vector<float> v(n);
@@ -2557,24 +2651,28 @@ struct Model::Impl {
         return true;
     }
     void mx_blob_to_half(const Layer& l, const uint8_t* blob, int m, uint8_t* dst) const {
-        const int ffh = g.ff / l.nm;
+        const Layer& x = member(l, m);
+        const int ff0 = x.ff0, ffh = x.ffn;
         const size_t gr = gg::type_row_bytes(gg::expert_type(l.lay, 0), g.dim),
-                     dr = gg::type_row_bytes(gg::expert_type(l.lay, 2), g.ff),
-                     dh = gg::type_row_bytes(gg::expert_type(l.lay, 2), ffh);
+            dr = gg::type_row_bytes(gg::expert_type(l.lay, 2), g.ff),
+            dh = gg::type_row_bytes(gg::expert_type(l.lay, 2), ffh);
+        const size_t d0 = gg::type_row_bytes(gg::expert_type(l.lay, 2), ff0);
         for (int r = 0; r < 2; ++r)
-            std::memcpy(dst + l.hlay.trellis[r], blob + l.lay.trellis[r] + (size_t) m * ffh * gr, (size_t) ffh * gr);
+            std::memcpy(dst + x.hlay.trellis[r], blob + l.lay.trellis[r] + (size_t) ff0 * gr, (size_t) ffh * gr);
         for (size_t row = 0; row < (size_t) g.dim; ++row)
-            std::memcpy(dst + l.hlay.trellis[2] + row * dh, blob + l.lay.trellis[2] + row * dr + (size_t) m * dh, dh);
+            std::memcpy(dst + x.hlay.trellis[2] + row * dh, blob + l.lay.trellis[2] + row * dr + d0, dh);
     }
     void mx_half_to_blob(const Layer& l, const uint8_t* src, int m, uint8_t* blob) const {
-        const int ffh = g.ff / l.nm;
+        const Layer& x = member(l, m);
+        const int ff0 = x.ff0, ffh = x.ffn;
         const size_t gr = gg::type_row_bytes(gg::expert_type(l.lay, 0), g.dim),
-                     dr = gg::type_row_bytes(gg::expert_type(l.lay, 2), g.ff),
-                     dh = gg::type_row_bytes(gg::expert_type(l.lay, 2), ffh);
+            dr = gg::type_row_bytes(gg::expert_type(l.lay, 2), g.ff),
+            dh = gg::type_row_bytes(gg::expert_type(l.lay, 2), ffh);
+        const size_t d0 = gg::type_row_bytes(gg::expert_type(l.lay, 2), ff0);
         for (int r = 0; r < 2; ++r)
-            std::memcpy(blob + l.lay.trellis[r] + (size_t) m * ffh * gr, src + l.hlay.trellis[r], (size_t) ffh * gr);
+            std::memcpy(blob + l.lay.trellis[r] + (size_t) ff0 * gr, src + x.hlay.trellis[r], (size_t) ffh * gr);
         for (size_t row = 0; row < (size_t) g.dim; ++row)
-            std::memcpy(blob + l.lay.trellis[2] + row * dr + (size_t) m * dh, src + l.hlay.trellis[2] + row * dh, dh);
+            std::memcpy(blob + l.lay.trellis[2] + row * dr + d0, src + x.hlay.trellis[2] + row * dh, dh);
     }
 
     bool expert_layout(Layer& l, std::string& err) {
@@ -2754,63 +2852,146 @@ struct Model::Impl {
             CK(cudaMemGetInfo(&d.free0, &d.total));
             d.free0 = uma_free(d.id, d.free0);
         }
-        // the groups' width: o.tp, less while the experts' blocks do not split in it (a member takes n_ff / tp of each
-        // expert: the down's inputs in whole blocks - a GGUF's 256-value types split n_ff 2304 in 1, 3 or 9 parts)
-        int tp = o.tp;
-        if (pk.gguf && tp > 1) {
-            int blk = 32;
+        // A GGUF starts with the adapted full TP: 2, 4 or 8 visible GPUs get all their layers tensor-parallel; other
+        // counts start in layer split.  An explicit --tp keeps its old meaning.  (Non-GGUF models keep their old
+        // default; this branch only changes the GGUF path.)
+        // v1 opt-in hetero planner: only with a GGUF and no explicit --tp.
+        const bool hetero_auto = pk.gguf && o.hetero_tp && !o.tp_explicit && devs.size() > 1;
+        if (o.hetero_tp && !hetero_auto)
+            std::fprintf(stderr, "ds4: --hetero-tp ignored: needs a GGUF, more than one visible GPU and no explicit --tp\n");
+        if (o.dspark_helper && !hetero_auto)
+            std::fprintf(stderr, "ds4: --dspark-helper ignored: v1 needs --hetero-tp auto\n");
+        int gguf_w2_blk = 32;
+        if (pk.gguf) {
             for (const auto& kv : pk.t) {
                 const std::string& n = kv.first;
                 if (n.find(".ffn.experts.") == std::string::npos || n.size() < 9 ||
                     n.compare(n.size() - 9, 9, "w2.weight") != 0)
                     continue;
                 const int ty = gg_type_of(kv.second.dtype);
-                if (ty >= 0) blk = std::max(blk, gg::type_block(ty));
+                if (ty >= 0) gguf_w2_blk = std::max(gguf_w2_blk, gg::type_block(ty));
             }
-            while (tp > 1 && (g.ff % tp != 0 || (g.ff / tp) % blk != 0 || (g.ff / tp) % (std::getenv("DS4_TP_ALIGN") ? std::atoi(std::getenv("DS4_TP_ALIGN")) : 128) != 0 || g.heads % tp != 0 ||
-                              g.o_groups % tp != 0))
-                --tp;
-            if (tp != o.tp)
-                std::fprintf(stderr, "ds4: tensor parallel %d -> %d: the experts' %d-value blocks split n_ff %d no other way "
-                                     "(each GPU its own layers)\n", o.tp, tp, blk, g.ff);
+        }
+        auto hetero_width_ok = [&](int w) {
+            return w <= 1 || (g.ff % w == 0 && g.ff % gguf_w2_blk == 0 && g.ff / gguf_w2_blk >= w &&
+                              g.heads % w == 0 && g.o_groups % w == 0);
+        };
+        const bool gguf_auto = pk.gguf && !o.tp_explicit && !hetero_auto;
+        if (gguf_auto) {
+            const int n = (int) devs.size();
+            o.tp = n == 2 || n == 4 || n == 8 ? n : 1;
+        }
+        // the groups' width: o.tp, less while the geometry does not split.  GGUF FFN weights are split on whole
+        // quantisation blocks: a layer whose down input has B-value blocks assigns whole B-blocks among the members
+        // when g.ff / tp is not a B multiple (the blocks rotate across layers; see layer setup below).  Half a
+        // block is never cut or dequantised.  The old even-share path is the special case where every block divides.
+        int tp = o.tp;
+        if (!hetero_auto) {
+            if (pk.gguf && tp > 1) {
+                while (tp > 1 && (g.ff % tp != 0 || g.ff % gguf_w2_blk != 0 || g.ff / gguf_w2_blk < tp ||
+                                  g.heads % tp != 0 || g.o_groups % tp != 0))
+                    --tp;
+                if (tp != o.tp)
+                    std::fprintf(stderr, "ds4: tensor parallel %d -> %d: heads, output groups or the experts' %d-value blocks "
+                                         "split n_ff %d no other way (each GPU its own layers)\n", o.tp, tp,
+                                 gguf_w2_blk, g.ff);
+                if (tp > 1)
+                    std::fprintf(stderr, "ds4: adapted full tensor parallel: %d visible GPUs -> tp %d; "
+                                         "FFN shares are block-aligned per layer\n", (int) devs.size(), tp);
+                else if (gguf_auto && ((int) devs.size() == 2 || (int) devs.size() == 4 || (int) devs.size() == 8))
+                    std::fprintf(stderr, "ds4: adapted full tensor parallel unavailable for this model (%d GPUs): "
+                                         "layer split, tp 1\n", (int) devs.size());
+            } else if (gguf_auto && o.tp == 1) {
+                const int n = (int) devs.size();
+                if (n > 1)
+                    std::fprintf(stderr, "ds4: adapted full tensor parallel: %d visible GPUs -> layer split, tp 1 "
+                                         "(auto enables 2, 4 or 8 GPUs)\n", n);
+            }
         }
         // the groups: runs of tp devices of one kind (their memory), a device unlike the next alone
         // - or, tp the number of GPUs, one group of all of them whatever their kind (its tightest member sets the
         // experts' room); threads mode for the windows (decode) where a group is 2 wide or more or --threads on, the
         // prompt path (its own thread a GPU) as asked for - also where the experts' blocks took the groups' width down
         // to 1 (a 256-value type's: Maya's quants), which left every prompt in windows of 16
-        par = o.threads || tp > 1;
-        // the chunked (layer-major) prompt path: with --tp / --threads as before; --prefill-chunk N (N > 0) or
-        // kChunkedPromptDefault bring it to a single card's default run too (a host thread a GPU for the prompt only;
-        // decode stays as asked).  --prefill-chunk 0 keeps the windows of 16 (DS4_WINDOWS=1 the same).  Off by default
-        // until a prompt costs the decode nothing: its buffers hold VRAM the windowed path gives to experts
-        prompt_par = par || o.tp > 1 ||
-                     ((o.prefill_chunk > 0 || (o.prefill_chunk < 0 && kChunkedPromptDefault)) &&
-                      std::getenv("DS4_WINDOWS") == nullptr);
-#if defined(STRATA_METAL)
-        if (std::getenv("DS4_NO_CHUNKS") == nullptr) prompt_par = true;   // the chunked prompt path on one device, the decode steps stay on the host-routed path
-#endif
-        const bool tp_all = tp > 1 && tp == (int) devs.size();
-        for (size_t i = 0; i < devs.size();) {
-            Group G;
-            G.mem.push_back((int) i);
-            size_t j = i + 1;
-            while ((int) G.mem.size() < tp && j < devs.size() && (tp_all || devs[j].total == devs[i].total))
-                G.mem.push_back((int) j++);
-            if ((int) G.mem.size() < tp && G.mem.size() > 1) {   // a short run at the end: devices of their own
-                for (int m : G.mem) {
-                    Group one;
-                    one.mem.push_back(m);
-                    groups.push_back(one);
+        bool any_tp_multi = false;
+        if (hetero_auto) {
+            // v1: same total VRAM is the only coarse class; split each class greedily into legal
+            // 8/4/2/1 widths (7 -> 4+2+1, 5 -> 4+1, 3 -> 2+1, ...).
+            struct Coarse { unsigned long long total; std::vector<int> mem; };
+            std::vector<Coarse> coarse;
+            for (size_t i = 0; i < devs.size(); ++i) {
+                Coarse* c = nullptr;
+                for (auto& x : coarse)
+                    if (x.total == devs[i].total) { c = &x; break; }
+                if (c == nullptr) {
+                    coarse.push_back(Coarse{devs[i].total, {}});
+                    c = &coarse.back();
                 }
-            } else groups.push_back(G);
-            i = j;
+                c->mem.push_back((int) i);
+            }
+            static const int kW[] = {8, 4, 2, 1};
+            for (const Coarse& c : coarse) {
+                size_t at = 0;
+                while (at < c.mem.size()) {
+                    const int left = (int) c.mem.size() - (int) at;
+                    int w = 0;
+                    for (int k : kW)
+                        if (k <= left && hetero_width_ok(k)) { w = k; break; }
+                    if (w == 0) {
+                        err = "hetero TP: no legal TP width for a coarse group";
+                        return false;
+                    }
+                    Group G;
+                    for (int k = 0; k < w; ++k) G.mem.push_back(c.mem[at + (size_t) k]);
+                    groups.push_back(G);
+                    at += (size_t) w;
+                }
+            }
+            any_tp_multi = false;
+            for (const Group& G : groups) any_tp_multi = any_tp_multi || G.mem.size() > 1;
+        } else {
+            const bool tp_all = tp > 1 && tp == (int) devs.size();
+            for (size_t i = 0; i < devs.size();) {
+                Group G;
+                G.mem.push_back((int) i);
+                size_t j = i + 1;
+                while ((int) G.mem.size() < tp && j < devs.size() && (tp_all || devs[j].total == devs[i].total))
+                    G.mem.push_back((int) j++);
+                if ((int) G.mem.size() < tp && G.mem.size() > 1) {   // a short run at the end: devices of their own
+                    for (int m : G.mem) {
+                        Group one;
+                        one.mem.push_back(m);
+                        groups.push_back(one);
+                    }
+                } else groups.push_back(G);
+                i = j;
+            }
+            any_tp_multi = tp > 1;
         }
         for (size_t gi = 0; gi < groups.size(); ++gi)
             for (size_t m = 0; m < groups[gi].mem.size(); ++m) {
                 devs[(size_t) groups[gi].mem[m]].grp = (int) gi;
                 devs[(size_t) groups[gi].mem[m]].mi = (int) m;
             }
+        par = o.threads || any_tp_multi;
+        // the chunked (layer-major) prompt path: with --tp / --threads as before; --prefill-chunk N (N > 0) or
+        // kChunkedPromptDefault bring it to a single card's default run too (a host thread a GPU for the prompt only;
+        // decode stays as asked).  --prefill-chunk 0 keeps the windows of 16 (DS4_WINDOWS=1 the same).  Off by default
+        // until a prompt costs the decode nothing: its buffers hold VRAM the windowed path gives to experts
+        prompt_par = par || any_tp_multi ||
+                     ((o.prefill_chunk > 0 || (o.prefill_chunk < 0 && kChunkedPromptDefault)) &&
+                      std::getenv("DS4_WINDOWS") == nullptr);
+#if defined(STRATA_METAL)
+        if (std::getenv("DS4_NO_CHUNKS") == nullptr) prompt_par = true;   // the chunked prompt path on one device, the decode steps stay on the host-routed path
+#endif
+        // A hetero multi-group plan defaults to windows.  With CPU-native, only one trunk-owning
+        // group is supported (a helper-only group does not count); the trunk-owner check is made
+        // below after the layer assignment.  An explicit --prefill-chunk N still overrides windows.
+        if (hetero_auto && groups.size() > 1 && o.prefill_chunk < 0) {
+            prompt_par = false;
+            std::fprintf(stderr, "ds4: hetero TP: multi-group default prompt = windows "
+                                 "(--prefill-chunk N overrides; CPU-native needs one trunk-owning group)\n");
+        }
         // whether the CPU lane's experts are read in place (--mmap-experts; auto: the pack's expert bytes beyond what the
         // GPUs can take - their free memory less the other weights and the prompt path's buffers - do not fit the RAM
         // this process can get beside kRamMargin), decided here because it sets the prompt chunk's default: in place
@@ -2838,7 +3019,7 @@ struct Model::Impl {
         // 1024 200, 2048 277, 4096 353, 8192 431 tok/s; RTX 5070 / 3060 12 GB in place: 8192 244 / 228 against 1024 186 / 175); where they hold
         // most (4 x R9700: 8192 214, 1024 370) the small one wins; with the experts copied into RAM (--mmap-experts off) 4096 beats 8192 by 7-9%
         // (H100 32 GiB: 2048 502, 4096 538, 8192 495).  A GGUF pack always has file_experts set (copied only by --mmap-experts off).
-        const bool own_default = !(par || o.tp > 1);   // (a run with tp 1 and no --threads: `strata launch` writes --tp 1 for 4+ AMD cards, --tp 2 for 2-3 and nothing for one card = the engine's tp 2)
+        const bool own_default = !(par || any_tp_multi);   // (a run with tp 1 and no --threads: `strata launch` writes --tp 1 for 4+ AMD cards, --tp 2 for 2-3 and nothing for one card = the engine's tp 2)
         const bool multi_tp = rdna4() && !own_default && !o.threads && devs.size() >= 2;   // (the 4-card default-tp run the 1024 chunk was also measured on; an explicit --prefill-chunk below wins over the rule)
         const bool gguf_copy = pk.gguf && (o.mmap_experts == 0 || (store_gb() <= 0.0 && auto_copy_all));
         uint64_t vmin_bytes = ~0ull;
@@ -2871,9 +3052,9 @@ struct Model::Impl {
                          "ds4: prompts run in windows of %d tokens (%s): long prompts prefill far slower than in\n"
                          "     chunks (a 7-GPU RTX 3090 rig, Maya-S read in place: 8K / 32K tokens 115 / 99 tokens/s,\n"
                          "     461 / 1010 in chunks of %d) - %s\n",
-                         kWin, o.prefill_chunk == 0 ? "--prefill-chunk 0" : "--tp 1 with --threads off", kVlRows,
-                         o.prefill_chunk == 0 ? "leave --prefill-chunk out for chunks"
-                                              : "leave --tp 1 out, or pass --threads on, for chunks");
+                        kWin, o.prefill_chunk == 0 ? "--prefill-chunk 0" : "--tp 1 with --threads off", kVlRows,
+                        o.prefill_chunk == 0 ? "leave --prefill-chunk out for chunks"
+                                             : "leave --tp 1 out, or pass --threads on, for chunks");
         // the vision tower on the first GPU, before the split: the layers get what it leaves
         if (o.vision && !load_vision(err)) {   // (a tower that cannot load leaves the model reading text: said loudly,
             if (o.vision_only) return false;   // and the server is told pictures are off - info_lines)
@@ -2899,7 +3080,44 @@ struct Model::Impl {
             }
         }
 #endif
-        if (o.dspark_auto && o.dspark && g.n_mtp > 0) {   // (see Options::dspark_auto)
+        if (hetero_auto) {
+            // v1: helper-only DSpark.  It needs explicit --dspark on + --dspark-helper on, a singleton
+            // group besides the trunk groups, and enough free memory on that device.
+            helper_group = -1;
+            if (o.dspark_helper && o.dspark_on_explicit && dspark_helper_experimental_enabled() &&
+                g.n_mtp > 0 && groups.size() >= 2) {
+                double dsp_b = 0.0;
+                for (const auto& kt : pk.t)
+                    if (kt.first.rfind("mtp.", 0) == 0) dsp_b += (double) kt.second.bytes;
+                const double need_b = dsp_b + 2.0 * (1 << 30);   // v1 conservative scratch/allocation headroom
+                int best = -1;
+                double best_free = 1e300;
+                for (size_t gi = 0; gi < groups.size(); ++gi) {
+                    if (groups[gi].mem.size() != 1 || groups[gi].role != GroupRole::Trunk) continue;
+                    const int m = groups[gi].mem[0];
+                    const double fr = (double) devs[(size_t) m].free0 - (double) ((size_t) o.reserve_mib << 20);
+                    if (fr >= need_b && fr < best_free) { best_free = fr; best = (int) gi; }
+                }
+                if (best >= 0) {
+                    groups[(size_t) best].role = GroupRole::DsparkHelperOnly;
+                    helper_group = best;
+                    std::fprintf(stderr, "ds4: hetero TP: DSpark helper = group %d (CUDA%d, %.2f GB free after reserve; "
+                                         "%.2f GB mtp weights + 2.0 GB headroom)\n", best,
+                                 devs[(size_t) groups[(size_t) best].mem[0]].id, best_free / 1e9, dsp_b / 1e9);
+                } else {
+                    std::fprintf(stderr, "ds4: hetero TP: DSpark helper unavailable (needs a singleton group beside the trunk "
+                                         "with %.2f GB free after reserve)\n", need_b / 1e9);
+                    o.dspark = false;
+                }
+            } else {
+                if (o.dspark_helper && o.dspark_on_explicit)
+                    std::fprintf(stderr, "ds4: hetero TP: DSpark helper needs >=2 groups and a singleton group; DSpark off\n");
+                else if (o.dspark)
+                    std::fprintf(stderr, "ds4: hetero TP v1: DSpark off (requires explicit --dspark on --dspark-helper on)\n");
+                o.dspark = false;
+            }
+            if (helper_group < 0) o.dspark = false;
+        } else if (o.dspark_auto && o.dspark && g.n_mtp > 0) {   // (see Options::dspark_auto)
             double exp_b = 0, room_b = 0;
             for (const auto& kt : pk.t)
                 if (kt.first.rfind("layers.", 0) == 0 && kt.first.find(".ffn.experts.") != std::string::npos) exp_b += (double) kt.second.bytes;
@@ -3033,7 +3251,117 @@ struct Model::Impl {
         }
         double need_sum = (double) head_b;
         for (const Layer& l : L) need_sum += (double) l.dense_bytes + (double) l.blob * l.n_exp;
-        {
+        if (hetero_auto) {
+            // v1 simple hetero placement: all trunk layers are contiguous across trunk groups, ordered
+            // with the widest group last (it owns the head).  Group weights are width x tightest member
+            // capacity.  The drafter group is helper-only and gets no trunk layer.
+            std::vector<int> trunk;
+            for (size_t gi = 0; gi < groups.size(); ++gi)
+                if (groups[gi].role == GroupRole::Trunk) trunk.push_back((int) gi);
+            if (trunk.empty()) { err = "hetero TP: no trunk TP group"; return false; }
+            std::vector<double> hcap(groups.size(), 0.0);
+            for (int gi : trunk) {
+                double mn = 1e300;
+                for (int m : groups[(size_t) gi].mem)
+                    mn = std::min(mn, std::max(0.0, (double) devs[(size_t) m].free0 - (double) per_dev_fixed -
+                                                      400.0 * (1 << 20)));
+                hcap[(size_t) gi] = mn * (double) groups[(size_t) gi].mem.size();
+            }
+            int hg = trunk[0];
+            for (int gi : trunk) {
+                const size_t a = groups[(size_t) gi].mem.size(), b = groups[(size_t) hg].mem.size();
+                if (a > b || (a == b && hcap[(size_t) gi] > hcap[(size_t) hg])) hg = gi;
+            }
+            hcap[(size_t) hg] = std::max(0.0, hcap[(size_t) hg] - (double) head_b);
+            std::vector<int> stage;
+            for (int gi : trunk)
+                if (gi != hg) stage.push_back(gi);
+            std::sort(stage.begin(), stage.end(), [&](int a, int b) {
+                if (groups[(size_t) a].mem.size() != groups[(size_t) b].mem.size())
+                    return groups[(size_t) a].mem.size() < groups[(size_t) b].mem.size();
+                if (hcap[(size_t) a] != hcap[(size_t) b]) return hcap[(size_t) a] < hcap[(size_t) b];
+                return a < b;
+            });
+            stage.push_back(hg);
+            const int G = (int) stage.size();
+            if (G > g.nl) { err = "hetero TP: more trunk groups than trunk layers"; return false; }
+            double weight_sum = 0.0;
+            for (int gi : stage) weight_sum += hcap[(size_t) gi];
+            if (!(weight_sum > 0.0)) { err = "hetero TP: no usable VRAM budget for trunk layers"; return false; }
+            if (const char* sp = std::getenv("DS4_SPLIT")) {
+                std::vector<int> n;
+                for (const char* q = sp; *q;) {
+                    n.push_back(std::atoi(q));
+                    while (*q && *q != ',') ++q;
+                    if (*q == ',') ++q;
+                }
+                if ((int) n.size() > G) {
+                    err = "hetero TP: DS4_SPLIT has more counts than trunk groups";
+                    return false;
+                }
+                int il = 0;
+                for (int si = 0; si < G && il < g.nl; ++si) {
+                    int want = si < (int) n.size() ? std::max(0, n[(size_t) si]) : 0;
+                    want = std::min(want, g.nl - il);
+                    for (int k = 0; k < want; ++k) L[(size_t) il++].grp = stage[(size_t) si];
+                }
+                for (; il < g.nl; ++il) L[(size_t) il].grp = stage[(size_t) (G - 1)];
+            } else {
+                std::vector<double> lw((size_t) g.nl);
+                double layer_sum = 0.0;
+                for (int il = 0; il < g.nl; ++il) {
+                    const Layer& l = L[(size_t) il];
+                    lw[(size_t) il] = (double) l.dense_bytes + (double) l.blob * (double) l.n_exp;
+                    layer_sum += lw[(size_t) il];
+                }
+                if (!(layer_sum > 0.0)) { err = "hetero TP: no trunk layer weights"; return false; }
+                std::vector<int> cnt((size_t) G, 0);
+                int si = 0;
+                double cum = 0.0, target = hcap[(size_t) stage[0]] / weight_sum * layer_sum;
+                for (int il = 0; il < g.nl; ++il) {
+                    while (si + 1 < G && cum + lw[(size_t) il] * 0.5 > target) {
+                        ++si;
+                        target += hcap[(size_t) stage[si]] / weight_sum * layer_sum;
+                    }
+                    L[(size_t) il].grp = stage[(size_t) si];
+                    ++cnt[(size_t) si];
+                    cum += lw[(size_t) il];
+                }
+                // every trunk group takes at least one layer (the head group must take the last one)
+                if (cnt[(size_t) (G - 1)] == 0) {
+                    int donor = -1;
+                    for (int j = 0; j < G; ++j)
+                        if (cnt[(size_t) j] > 1 && (donor < 0 || cnt[(size_t) j] > cnt[(size_t) donor])) donor = j;
+                    if (donor < 0) { err = "hetero TP: cannot give the head group a layer"; return false; }
+                    --cnt[(size_t) donor];
+                    ++cnt[(size_t) (G - 1)];
+                }
+                for (int i = 0; i < G; ++i)
+                    if (cnt[(size_t) i] == 0) {
+                        int donor = -1;
+                        for (int j = 0; j < G; ++j)
+                            if (cnt[(size_t) j] > 1 && (donor < 0 || cnt[(size_t) j] > cnt[(size_t) donor])) donor = j;
+                        if (donor < 0) { err = "hetero TP: a trunk group cannot get a layer"; return false; }
+                        --cnt[(size_t) donor];
+                        ++cnt[(size_t) i];
+                    }
+                int il = 0;
+                for (int si2 = 0; si2 < G; ++si2)
+                    for (int k = 0; k < cnt[(size_t) si2]; ++k) L[(size_t) il++].grp = stage[(size_t) si2];
+                if (il != g.nl) { err = "hetero TP: layer allocation count mismatch"; return false; }
+            }
+            if (L[(size_t) g.nl - 1].grp != hg) { err = "hetero TP: head layer is not in the head group"; return false; }
+            for (int il = g.nl; il < (int) L.size(); ++il) {
+                if (helper_group < 0) { err = "hetero TP: mtp layers without a DSpark helper"; return false; }
+                L[(size_t) il].grp = helper_group;
+            }
+            for (Layer& l : L) {
+                l.dev = groups[(size_t) l.grp].mem[0];
+                l.nm = l.mtp ? 1 : (int) groups[(size_t) l.grp].mem.size();
+            }
+            head_dev = L[(size_t) g.nl - 1].dev;
+            d_dev = g.n_mtp > 0 ? L[(size_t) g.nl].dev : 0;
+        } else {
             // contiguous layer ranges, each group's share of the total by its free memory
             size_t d = 0;
             double cum = 0, target = avail[0] / avail_sum * need_sum;
@@ -3119,6 +3447,48 @@ struct Model::Impl {
             head_dev = L[(size_t) g.nl - 1].dev;
             d_dev = g.n_mtp > 0 ? L[(size_t) g.nl].dev : 0;
         }
+        // CPU-native chunk compute uses the CPU lane's shared scratch: exactly one group may own
+        // trunk layers.  A pure DSpark helper (or any future non-trunk group) does not count.
+        // Derive this from the actual layer assignment, not from role names, so a future mixed
+        // helper that also owns trunk layers is counted as a trunk group.
+        for (Group& G : groups) G.owns_trunk = false;
+        for (int il = 0; il < g.nl; ++il) groups[(size_t) L[(size_t) il].grp].owns_trunk = true;
+        int trunk_groups = 0;
+        for (const Group& G : groups) trunk_groups += G.owns_trunk ? 1 : 0;
+        const ChunkCpuNativeMode cnp_mode = chunk_cpu_native_mode();
+        chunk_cpu_native_active = cnp_mode != ChunkCpuNativeMode::Off && trunk_groups == 1;
+        if (cnp_mode == ChunkCpuNativeMode::Force && trunk_groups != 1) {
+            err = "DS4_CHUNK_CPU_NATIVE=1 needs exactly one trunk-owning group (helper-only groups do not count)";
+            return false;
+        }
+        if (cnp_mode == ChunkCpuNativeMode::Auto && trunk_groups != 1 && chunk > 0)
+            std::fprintf(stderr, "ds4: DS4_CHUNK_CPU_NATIVE: auto off (%d trunk-owning groups; needs exactly 1)\n",
+                         trunk_groups);
+        if (hetero_auto && groups.size() > 1 && chunk > 0 && !chunk_cpu_native_enabled())
+            std::fprintf(stderr, "ds4: hetero TP v1: explicit chunk pass uses the old GPU-stream path; "
+                                 "CPU-native supports one trunk-owning group only; this path can be very slow "
+                                 "(--prefill-chunk 0 for windows)\n");
+        if (hetero_auto) {
+            std::fprintf(stderr, "ds4: hetero TP plan: %zu group(s), head group %d\n", groups.size(), head_dev >= 0 ? devs[(size_t) head_dev].grp : -1);
+            for (size_t gi = 0; gi < groups.size(); ++gi) {
+                int first = -1, last = -1;
+                for (int il = 0; il < g.nl; ++il)
+                    if (L[(size_t) il].grp == (int) gi) {
+                        if (first < 0) first = il;
+                        last = il;
+                    }
+                double mn = 1e300;
+                for (int m : groups[gi].mem)
+                    mn = std::min(mn, std::max(0.0, (double) devs[(size_t) m].free0 -
+                                                    (double) ((size_t) o.reserve_mib << 20)));
+                std::fprintf(stderr, "ds4:   group %zu: %zu GPU TP%zu, role=%s, trunk layers %s",
+                             gi, groups[gi].mem.size(), groups[gi].mem.size(),
+                             groups[gi].role == GroupRole::DsparkHelperOnly ? "dspark_helper_only" : "trunk",
+                             first < 0 ? "none" : (std::to_string(first) + "-" + std::to_string(last)).c_str());
+                if (first >= 0) std::fprintf(stderr, "%s", (L[(size_t) last].dev == head_dev ? " (head)" : ""));
+                std::fprintf(stderr, ", free/member>=%.2f GB\n", mn / 1e9);
+            }
+        }
         // the dense weights (attention, the shared experts, the head) always live in VRAM - only the routed experts
         // can go to RAM, the CPU lane or the disk - so a GPU whose free memory cannot hold its layers' dense weights
         // cannot run them: said here, before anything loads, instead of a cudaMalloc failure part way in (Maya-XS on
@@ -3169,6 +3539,7 @@ struct Model::Impl {
                                  "load goes on\n", d.id, (double) d.free0 / 1e9, need / 1e9, (long long) o.reserve_mib);
         }
         // the groups' members: copies of each layer's device state, a member's part of an expert
+        int uneven_seq = 0;   // whole-block extras rotate across the layers that need an uneven split
         for (Layer& l : L) {
             l.ff0 = 0;
             l.ffn = g.ff;
@@ -3190,8 +3561,22 @@ struct Model::Impl {
             }
             // each member's FFN columns and its part of an expert's layout: an EXL3 expert's in whole 128-blocks, as even
             // as they go (split128, the odd blocks going round the members layer by layer); a GGUF's in even shares (its
-            // groups are only as wide as its experts' blocks split evenly: mx_blob_to_half's n_ff / nm)
+            // groups are only as wide as its experts' blocks split evenly).  An adapted GGUF layer instead rotates
+            // whole down-input blocks when its type's block does not divide g.ff / nm; e.g. 9 x 256 blocks over
+            // 4 members are 3,2,2,2.  Mixed-down layers (down MXFP4, 32-value blocks) still divide evenly at 2/4/8.
             const bool gguf_x = l.lay.fmt == gg::kFmtMXFP4;
+            bool uneven = false;
+            int fblk = 0, frot = 0;
+            if (gguf_x) {
+                const int db = gg::type_block(gg::expert_type(l.lay, 2));
+                if (db <= 0 || g.ff % db != 0 || g.ff / db < l.nm) {
+                    err = "tensor parallel " + std::to_string(l.nm) + ": the experts' " +
+                          std::to_string(db) + "-value down blocks split n_ff " + std::to_string(g.ff) + " no other way";
+                    return false;
+                }
+                uneven = (g.ff / l.nm) % db != 0;
+                if (uneven) { fblk = db; frot = (uneven_seq++) % l.nm; }
+            }
             for (int m = 0; m < l.nm; ++m) {
                 Layer& x = member(l, m);
                 const int ha = m - (l.nm - na);   // (its place among the members with heads)
@@ -3200,8 +3585,8 @@ struct Model::Impl {
                 x.ogn = ha < 0 ? 0 : g.o_groups / na;
                 x.og0 = ha < 0 ? 0 : ha * x.ogn;
                 if (gguf_x) {
-                    x.ffn = g.ff / l.nm;
-                    x.ff0 = m * x.ffn;
+                    if (uneven) split_blocks(g.ff, fblk, l.nm, m, x.ff0, x.ffn, frot);
+                    else { x.ffn = g.ff / l.nm; x.ff0 = m * x.ffn; }
                 } else
                     split128(g.ff, l.nm, m, x.ff0, x.ffn, l.il % l.nm);   // (rot: the odd blocks go round the members)
                 size_t off = 0;
@@ -3232,6 +3617,9 @@ struct Model::Impl {
                 x.hblob = off;
             }
         }
+        if (uneven_seq > 0)
+            std::fprintf(stderr, "ds4: adapted full TP: %d trunk layers use whole-block uneven FFN shares; "
+                                 "the other layers keep equal shares\n", uneven_seq);
         // which devices hold each source's compressed KV / index keys
         for (Src& s : srcs) {
             s.ckv.assign(devs.size(), nullptr);
@@ -3713,9 +4101,12 @@ struct Model::Impl {
                             for (int m = 0; m < l.nm; ++m)
                                 if (member(l, m).dev == (int) di) {
                                     // (a group's members: each its share of the down's blocks in every row)
+                                    bool blocks_ok = true;
+                                    const int dblk = std::max(1, gg::type_block(gg::expert_type(l.lay, 2)));
+                                    for (int q = 0; q < l.nm; ++q)
+                                        blocks_ok = blocks_ok && member(l, q).ffn % dblk == 0;
                                     fl = fl && l.lay.fmt == gg::kFmtMXFP4 &&
-                                         (l.nm == 1 || (flow_tp && (g.ff / l.nm) %
-                                                        std::max(1, gg::type_block(gg::expert_type(l.lay, 2))) == 0));
+                                         (l.nm == 1 || (flow_tp && blocks_ok));
                                     n_exp_max = std::max(n_exp_max, l.n_exp);
                                 }
                     if (fl)   // (each part read unbuffered from its offset rounded down: a page more each)
@@ -3751,6 +4142,14 @@ struct Model::Impl {
                 bool all_flow = true;
                 for (const auto& cp : chunks) all_flow = all_flow && (cp == nullptr || cp->ring == nullptr || cp->flow);
                 if (all_flow && std::getenv("DS4_CHUNK_MIN") == nullptr) chunk_min = kFlowChunkMin;
+                if (cnp_mode == ChunkCpuNativeMode::Auto && chunk_cpu_native_enabled()) {
+                    bool any_flow = false;
+                    for (const auto& cp : chunks) any_flow = any_flow || (cp != nullptr && cp->flow);
+                    if (any_flow) {
+                        chunk_cpu_native_active = false;   // the flow path is not supported by CPU-native
+                        std::fprintf(stderr, "ds4: DS4_CHUNK_CPU_NATIVE: auto off (the flow path is not supported)\n");
+                    }
+                }
             }
             for (Layer& l : L) {
                 if (l.mtp) continue;
@@ -4055,8 +4454,14 @@ struct Model::Impl {
     // rows are the context wide - about 64 MB of them)
     void chunk_dims(Chunk& c, int nm) const {
         const int NHL = g.heads / head_members(nm), HQ = NHL * g.hd, OG = g.o_groups / head_members(nm);
-        int FF = 0, ff0_ = 0;
-        split128(g.ff, nm, 0, ff0_, FF);
+        // The widest trunk member, not split128's part 0: an adapted GGUF group may give a different member
+        // whole 256-value blocks (e.g. 5,4 over 2 for n_ff=2304), and a smaller part 0 would under-size every
+        // chunk buffer.  (Non-GGUF's rotated split128 has the same maximum, so this is also its exact bound.)
+        int FF = 0;
+        for (const Layer& l : L)
+            if (!l.mtp)
+                for (int m = 0; m < l.nm; ++m) FF = std::max(FF, member(l, m).ffn);
+        if (FF == 0) FF = g.ff;
         c.HQ = HQ, c.OG = OG, c.FF = FF;
         c.A = std::max(64, (int) (((size_t) 8 << 20) / (size_t) HQ) / 64 * 64);
         c.AI = std::max(32, std::min(128, (int) (((size_t) 64 << 20) / (((size_t) o.max_context + 64) * 4)) / 32 * 32));
@@ -4074,6 +4479,7 @@ struct Model::Impl {
                                (std::getenv("DS4_FLOW") == nullptr || std::atoi(std::getenv("DS4_FLOW")) != 0);
         for (size_t di = 0; di < devs.size(); ++di) {
             Dev& d = devs[di];
+            if (!groups[(size_t) d.grp].owns_trunk) continue;   // no prompt/chunk buffers on a pure helper group
             cudaSetDevice(d.id);
             chunks[di] = std::make_unique<Chunk>();
             Chunk& c = *chunks[di];
@@ -4349,14 +4755,16 @@ struct Model::Impl {
                         ok = ok && cudaMemcpyAsync(dst + l.lay.trellis[r], mat_r(r), mx_part_bytes(l, r),
                                                    cudaMemcpyHostToDevice, cs) == cudaSuccess;
             } else {
-                const int ffh = g.ff / l.nm;
+                const Layer& x = member(l, m);
+                const int ff0 = x.ff0, ffh = x.ffn;
                 const size_t gr = gg::type_row_bytes(gg::expert_type(l.lay, 0), g.dim),
-                             dr = gg::type_row_bytes(gg::expert_type(l.lay, 2), g.ff),
-                             dh = gg::type_row_bytes(gg::expert_type(l.lay, 2), ffh);
+                    dr = gg::type_row_bytes(gg::expert_type(l.lay, 2), g.ff),
+                    dh = gg::type_row_bytes(gg::expert_type(l.lay, 2), ffh);
+                const size_t d0 = gg::type_row_bytes(gg::expert_type(l.lay, 2), ff0);
                 for (int r = 0; r < 2; ++r)
-                    ok = ok && cudaMemcpyAsync(dst + l.hlay.trellis[r], mat_r(r) + (size_t) m * ffh * gr,
+                    ok = ok && cudaMemcpyAsync(dst + x.hlay.trellis[r], mat_r(r) + (size_t) ff0 * gr,
                                                (size_t) ffh * gr, cudaMemcpyHostToDevice, cs) == cudaSuccess;
-                ok = ok && cudaMemcpy2DAsync(dst + l.hlay.trellis[2], dh, mat_r(2) + (size_t) m * dh, dr, dh,
+                ok = ok && cudaMemcpy2DAsync(dst + x.hlay.trellis[2], dh, mat_r(2) + d0, dr, dh,
                                              (size_t) g.dim, cudaMemcpyHostToDevice, cs) == cudaSuccess;
             }
             if (!ok) err = "streaming layer " + std::to_string(l.il) + " expert " + std::to_string(e) + " failed";
@@ -4589,12 +4997,14 @@ struct Model::Impl {
     // this offset in the matrix, this long; the down the whole matrix (its part, the blocks [m n_ff / nm / 32, ..) of
     // every row, is DMA'd out of it row by row); alone (nm 1) every matrix whole
     size_t mx_read_off(const Layer& l, int m, int r) const {
-        return r < 2 && l.nm > 1 ? (size_t) m * (size_t) (g.ff / l.nm) * gg::type_row_bytes(gg::expert_type(l.lay, r), g.dim)
-                                 : 0;
+        if (r >= 2 || l.nm <= 1) return 0;
+        const Layer& x = member(l, m);
+        return (size_t) x.ff0 * gg::type_row_bytes(gg::expert_type(l.lay, r), g.dim);
     }
-    size_t mx_read_len(const Layer& l, int r) const {
-        return r < 2 && l.nm > 1 ? (size_t) (g.ff / l.nm) * gg::type_row_bytes(gg::expert_type(l.lay, r), g.dim)
-                                 : mx_part_bytes(l, r);
+    size_t mx_read_len(const Layer& l, int m, int r) const {
+        if (r >= 2 || l.nm <= 1) return mx_part_bytes(l, r);
+        const Layer& x = member(l, m);
+        return (size_t) x.ffn * gg::type_row_bytes(gg::expert_type(l.lay, r), g.dim);
     }
     // the device's member index in L0's group (0 alone)
     int flow_mi(const Chunk& c, const Layer& L0) const {
@@ -4862,7 +5272,7 @@ struct Model::Impl {
                     j.fd = pf != os::kBadFd ? pf : pk.fds[(size_t) l.mx_file[r]];
                     j.dfd = pk.dfds.empty() || c.buffered ? os::kBadFd : pk.dfds[(size_t) l.mx_file[r]];
                     j.off = l.mx_off[r] + (uint64_t) it.e * l.mx_stride[r] + mx_read_off(l, it.mi, r);
-                    j.len = mx_read_len(l, r);
+                    j.len = mx_read_len(l, it.mi, r);
                     j.dst = sb;
                     j.left = &it.left;
                     j.bad = &it.bad;
@@ -4894,8 +5304,9 @@ struct Model::Impl {
             const size_t r = c.n_dma % R;
             if (c.n_dma >= R) CK(cudaStreamWaitEvent(c.cs, c.ring_free[r], 0));
             const Layer& l = L[(size_t) it.il];
+            const Layer& x = member(l, it.mi);
             uint8_t* dst = c.ring + r * c.ring_stride;
-            const x3::ExpertLayout& lay = l.nm > 1 ? l.hlay : l.lay;
+            const x3::ExpertLayout& lay = l.nm > 1 ? x.hlay : l.lay;
             if (it.direct) {   // (already in the slot)
                 CK(cudaEventRecord(c.ring_fill[r], c.cs));
                 c.stream_bytes += (double) unit(l);
@@ -4903,11 +5314,12 @@ struct Model::Impl {
                 continue;
             }
             for (int p = 0; p < 2; ++p)
-                CK(cudaMemcpyAsync(dst + lay.trellis[p], it.src[p], mx_read_len(l, p), cudaMemcpyHostToDevice, c.cs));
+                CK(cudaMemcpyAsync(dst + lay.trellis[p], it.src[p], mx_read_len(l, it.mi, p), cudaMemcpyHostToDevice, c.cs));
             if (l.nm > 1) {   // (the down's part: in each of its rows the member's blocks)
                 const int t2 = gg::expert_type(l.lay, 2);
-                const size_t dr = gg::type_row_bytes(t2, g.ff), dh = gg::type_row_bytes(t2, g.ff / l.nm);
-                CK(cudaMemcpy2DAsync(dst + lay.trellis[2], dh, it.src[2] + (size_t) it.mi * dh, dr, dh, (size_t) g.dim,
+                const size_t dr = gg::type_row_bytes(t2, g.ff), dh = gg::type_row_bytes(t2, x.ffn);
+                const size_t d0 = gg::type_row_bytes(t2, x.ff0);
+                CK(cudaMemcpy2DAsync(dst + lay.trellis[2], dh, it.src[2] + d0, dr, dh, (size_t) g.dim,
                                      cudaMemcpyHostToDevice, c.cs));
             } else
                 CK(cudaMemcpyAsync(dst + lay.trellis[2], it.src[2], mx_part_bytes(l, 2), cudaMemcpyHostToDevice, c.cs));
@@ -5135,11 +5547,20 @@ struct Model::Impl {
                       f32(d, P + "ffn.gate.weight", l.gate_w, err, acct, (size_t) l.n_exp * g.dim) &&
                       f32(d, P + "ffn.gate.bias", l.gate_bias, err, acct, (size_t) l.n_exp) &&
                       (l.mtp || img_tok < 0 || pk.get(P + "ffn.gate.bias_vl") == nullptr ||
-                       f32(d, P + "ffn.gate.bias_vl", l.gate_bias_vl, err, acct, (size_t) l.n_exp)) &&
-                      mat(d, P + "ffn.shared_experts.w1", l.s1, err, acct, mi, nm, true, l.il % nm) &&
-                      mat(d, P + "ffn.shared_experts.w2", l.s2, err, acct, mi, nm, false, l.il % nm) &&
-                      mat(d, P + "ffn.shared_experts.w3", l.s3, err, acct, mi, nm, true, l.il % nm);
+                       f32(d, P + "ffn.gate.bias_vl", l.gate_bias_vl, err, acct, (size_t) l.n_exp));
             if (!ok) return false;
+            // The shared expert follows the member's FFN columns too (Q8_0 shared experts have 32-value blocks, so
+            // the same 256-value block split is legal).  Only the adapted GGUF path can be unequal here; EXL3's
+            // uneven split128 is already carried by mat(..., rot).
+            if (l.lay.fmt == gg::kFmtMXFP4 && (long long) l.ffn * (long long) nm != (long long) g.ff) {
+                if (!mat_bf16_span(d, P + "ffn.shared_experts.w1", l.s1, err, acct, l.ff0, l.ffn, true) ||
+                    !mat_bf16_span(d, P + "ffn.shared_experts.w2", l.s2, err, acct, l.ff0, l.ffn, false) ||
+                    !mat_bf16_span(d, P + "ffn.shared_experts.w3", l.s3, err, acct, l.ff0, l.ffn, true))
+                    return false;
+            } else if (!mat(d, P + "ffn.shared_experts.w1", l.s1, err, acct, mi, nm, true, l.il % nm) ||
+                       !mat(d, P + "ffn.shared_experts.w2", l.s2, err, acct, mi, nm, false, l.il % nm) ||
+                       !mat(d, P + "ffn.shared_experts.w3", l.s3, err, acct, mi, nm, true, l.il % nm))
+                return false;
             l.sink += (size_t) l.ah0;
             for (int gi = 0; gi < l.ogn; ++gi)
                 if (!mat(d, A + "wo_a.slice." + std::to_string(l.og0 + gi), l.wo_a[gi], err, acct)) return false;
@@ -5750,8 +6171,8 @@ struct Model::Impl {
                         const Layer& x = member(l, m);
                         cudaSetDevice(devs[(size_t) x.dev].id);
                         if (l.nm > 1) blob_to_half(l, stage, m, stage2);
-                        ok = cudaMemcpy(sat(l, x, l.slot[(size_t) e], unit(l)), l.nm > 1 ? stage2 : stage,
-                                        unit(l), cudaMemcpyHostToDevice) == cudaSuccess;
+                        ok = cudaMemcpy(sat(l, x, l.slot[(size_t) e], unit(x)), l.nm > 1 ? stage2 : stage,
+                                        unit(x), cudaMemcpyHostToDevice) == cudaSuccess;
                     }
                     if (!ok) {
                         std::lock_guard<std::mutex> lk(emu);
@@ -8991,7 +9412,7 @@ struct Model::Impl {
             cudaSetDevice(devs[(size_t) x.dev].id);
             cudaStream_t cs = copy_st[(size_t) x.dev];
             if (l.nm > 1) blob_to_half(l, sw_a, m, sw_h);
-            ok = cudaMemcpyAsync(sat(l, x, l.spare_vram, unit(l)), l.nm > 1 ? sw_h : sw_a, unit(l),
+            ok = cudaMemcpyAsync(sat(l, x, l.spare_vram, unit(x)), l.nm > 1 ? sw_h : sw_a, unit(x),
                                  cudaMemcpyHostToDevice, cs) == cudaSuccess &&
                  cudaStreamSynchronize(cs) == cudaSuccess;
         }
@@ -9001,8 +9422,8 @@ struct Model::Impl {
                 const Layer& x = member(l, m);
                 cudaSetDevice(devs[(size_t) x.dev].id);
                 cudaStream_t cs = copy_st[(size_t) x.dev];
-                got = cudaMemcpyAsync(l.nm > 1 ? sw_h : sw_b, sat(l, x, l.slot[(size_t) sw.out], unit(l)),
-                                      unit(l), cudaMemcpyDeviceToHost, cs) == cudaSuccess &&
+                got = cudaMemcpyAsync(l.nm > 1 ? sw_h : sw_b, sat(l, x, l.slot[(size_t) sw.out], unit(x)),
+                                      unit(x), cudaMemcpyDeviceToHost, cs) == cudaSuccess &&
                       cudaStreamSynchronize(cs) == cudaSuccess;
                 if (got && l.nm > 1) half_to_blob(l, sw_h, m, sw_b);
             }
@@ -9024,11 +9445,11 @@ struct Model::Impl {
             }
         }
         if (check_swaps) {   // DS4_CHECK_SWAPS: the slot (and `out`'s RAM copy) against the model file, byte for byte
-            std::vector<uint8_t> dev(l.blob), h(unit(l)), file(l.blob);
+            std::vector<uint8_t> dev(l.blob), h(l.blob), file(l.blob);
             for (int m = 0; m < l.nm && ok; ++m) {
                 const Layer& x = member(l, m);
                 cudaSetDevice(devs[(size_t) x.dev].id);
-                cudaMemcpy(l.nm > 1 ? h.data() : dev.data(), sat(l, x, l.spare_vram, unit(l)), unit(l),
+                cudaMemcpy(l.nm > 1 ? h.data() : dev.data(), sat(l, x, l.spare_vram, unit(x)), unit(x),
                            cudaMemcpyDeviceToHost);
                 if (l.nm > 1) half_to_blob(l, h.data(), m, dev.data());
             }
@@ -11734,6 +12155,104 @@ struct Model::Impl {
     }
 
 
+    // DS4_CHUNK_CPU_NATIVE: copy the chunk's routed FFN input and sorted row->token map to the host before the
+    // GPU VRAM-expert work is queued.  The CPU lane's experts are then evaluated by cpu_experts() on the host
+    // and their weighted results are folded into c.acc through c.y/moe_combine.  This is a diagnostic path for
+    // comparing CPU-local expert computation with the ordinary RAM->GPU streamed chunk path.
+    bool chunk_cpu_native_capture(const Chunk& c, int T, std::vector<float>& xh, std::vector<int>& rt,
+                                  std::string& err) {
+        const size_t nx = (size_t) T * (size_t) g.dim, nr = (size_t) T * (size_t) kPicks;
+        xh.resize(nx);
+        rt.resize(nr);
+        if (cudaMemcpy(xh.data(), c.x, nx * sizeof(float), cudaMemcpyDeviceToHost) != cudaSuccess ||
+            cudaMemcpy(rt.data(), c.row_tok, nr * sizeof(int), cudaMemcpyDeviceToHost) != cudaSuccess) {
+            err = "DS4_CHUNK_CPU_NATIVE: copying the chunk FFN input / row map to the host failed";
+            return false;
+        }
+        return true;
+    }
+
+    bool chunk_cpu_native_apply(Layer& L0, Chunk& c, Dev& d, int T, const std::vector<int>& b,
+                                const std::vector<float>& xh, const std::vector<int>& rt, std::string& err) {
+        const int D = g.dim, pv = L0.pv_n, nvs = pv + (int) L0.host_list.size();
+        const int r_first = b[(size_t) pv], r_last = b[(size_t) nvs];
+        if (r_last <= r_first) return true;
+        const int max_rows = std::min(kSlots, T);
+        const int cap = ent_cap(L0);
+        const int kexp = L0.k_exp;
+        cudaStream_t s = d.st;
+        int batch_start = r_first, batch_rows = 0, done_rows = 0;
+        int batch_count = 0;
+        std::vector<Ent> ents;
+        const double tc = now_ms();
+        auto flush = [&]() -> bool {
+            if (batch_rows == 0) return true;
+            if ((int) ents.size() > 0 && ents.back().slot0 + ents.back().n > kSlots) {
+                err = "DS4_CHUNK_CPU_NATIVE: CPU-lane slot overflow";
+                return false;
+            }
+            cpu_experts(L0, xh.data(), ents, (size_t) D);
+            if (batch_rows > (int) c.C) {
+                err = "DS4_CHUNK_CPU_NATIVE: chunk y buffer too small";
+                return false;
+            }
+            if (cudaMemcpyAsync(c.y, c_yd.data(), (size_t) batch_rows * (size_t) D * sizeof(float),
+                                cudaMemcpyHostToDevice, s) != cudaSuccess) {
+                err = "DS4_CHUNK_CPU_NATIVE: uploading CPU expert outputs failed";
+                return false;
+            }
+            moe_combine(c.acc, c.y, c.pos, c.rw, T, kexp, batch_start, batch_start + batch_rows, D, s);
+            if (cudaStreamSynchronize(s) != cudaSuccess) {
+                err = "DS4_CHUNK_CPU_NATIVE: combining CPU expert outputs failed";
+                return false;
+            }
+            done_rows += batch_rows;
+            batch_start += batch_rows;
+            batch_rows = 0;
+            ents.clear();
+            ++batch_count;
+            return true;
+        };
+        for (int j = 0; j < (int) L0.host_list.size(); ++j) {
+            const int e = L0.host_list[(size_t) j];
+            const int a = b[(size_t) (pv + j)], z = b[(size_t) (pv + j + 1)];
+            for (int r = a; r < z; ++r) {
+                if (batch_rows == max_rows && !flush()) return false;
+                Ent* en = ents.empty() ? nullptr : &ents.back();
+                if (en == nullptr || en->e != e || en->n >= cap) {
+                    Ent ne{};
+                    ne.e = e;
+                    ne.n = 0;
+                    ne.slot0 = batch_rows;
+                    ents.push_back(ne);
+                    en = &ents.back();
+                }
+                if (en->n >= kEntMax) {
+                    err = "DS4_CHUNK_CPU_NATIVE: Ent capacity exceeded";
+                    return false;
+                }
+                const int t = rt[(size_t) r];
+                if (t < 0 || t >= T) {
+                    err = "DS4_CHUNK_CPU_NATIVE: sorted row has an invalid token index";
+                    return false;
+                }
+                en->tok[en->n++] = t;
+                ++batch_rows;
+            }
+        }
+        if (!flush()) return false;
+        if (done_rows != r_last - r_first) {
+            err = "DS4_CHUNK_CPU_NATIVE: CPU-lane routed rows were not fully consumed";
+            return false;
+        }
+        st.cpu_experts += done_rows;
+        st.cpu_ms += now_ms() - tc;
+        if (std::getenv("DS4_CHUNK_CPU_NATIVE_LOG") != nullptr)
+            std::fprintf(stderr, "cnp layer=%d T=%d cpu_rows=%d batches=%d ms=%.1f\n", L0.il, T, done_rows,
+                         batch_count, now_ms() - tc);
+        return true;
+    }
+
     // layer L0 for a chunk of T tokens at p0 as group member mi: layer()'s arithmetic over the chunk's rows (the
     // projections as GEMMs, the attention and the indexer in slabs, the routed experts as sorted rows: the VRAM ones in
     // place, the CPU lane's streamed in batches).  kv_only (a long prompt's first pass, Run::stop): only what the layers
@@ -12135,6 +12654,27 @@ struct Model::Impl {
                               cudaMemcpyDeviceToHost));
             }
         }
+        if (chunk_cpu_native_enabled()) {
+            static std::atomic<bool> cpu_native_said{false};
+            if (!cpu_native_said.exchange(true))
+                std::fprintf(stderr, "ds4: DS4_CHUNK_CPU_NATIVE: chunk CPU-lane experts are computed on the host "
+                                     "(not streamed through GPU rings)\n");
+            if (c.flow) {
+                err = "DS4_CHUNK_CPU_NATIVE is not supported with the flow path";
+                return false;
+            }
+            const bool cnp_work = mi == 0 && L0.pv_n < n_vs && b[(size_t) L0.pv_n] < b[(size_t) n_vs];
+            std::vector<float> cnp_x;
+            std::vector<int> cnp_rt;
+            if (cnp_work && !chunk_cpu_native_capture(c, T, cnp_x, cnp_rt, err)) return false;
+            if (!run_vram(d, c, L0, l, l, b.data(), 0, L0.pv_n, T, err)) return false;
+            if (cnp_work && !chunk_cpu_native_apply(L0, c, d, T, b, cnp_x, cnp_rt, err)) return false;
+            if (nm > 1) allreduce(c.acc, T * D, ab, mi, ++c.arb_seq, d.xcnt, s);
+            hc_post_inplace(c.acc, c.h, c.f_post, c.f_comb, D, H, T, s);
+            CK(cudaMemcpyAsync(c.pre, c.f_pre, (size_t) T * 8 * 4, cudaMemcpyDeviceToDevice, s));
+            prof_mark(d, 3);
+            return true;
+        }
         if (c.flow) {
             if (!flow_layer(d, c, L0, mi, wp.k, T, b, err)) return false;
             if (nm > 1) allreduce(c.acc, T * D, ab, mi, ++c.arb_seq, d.xcnt, s);
@@ -12441,8 +12981,9 @@ struct Model::Impl {
                 bool here = false;
                 for (int m = 0; m < L0.nm; ++m) here = here || member(L0, m).dev == di;
                 if (!here) continue;
-                for (int j0 = 0; j0 < (int) L0.host_list.size(); j0 += B)
-                    S.b.push_back({k, il, j0, std::min(B, (int) L0.host_list.size() - j0)});
+                if (!chunk_cpu_native_enabled())
+                    for (int j0 = 0; j0 < (int) L0.host_list.size(); j0 += B)
+                        S.b.push_back({k, il, j0, std::min(B, (int) L0.host_list.size() - j0)});
             }
         if (skip_unpicked_rows() > 0) {   // (before the read-ahead thread starts: it reads skip_k)
             S.skip_k.assign((size_t) nk, 0);
@@ -12957,6 +13498,7 @@ struct Model::Impl {
     }
     void lm_end() {
         for (size_t di = 0; di < chunks.size(); ++di) {
+            if (chunks[di] == nullptr) continue;
             Chunk& c = *chunks[di];
             if (!c.lm) continue;
             cudaSetDevice(devs[di].id);
@@ -13361,11 +13903,13 @@ struct Model::Impl {
         }
         bool halting = false, stopping = false;
         run_yields = yield_to != nullptr && !lm && !logits_all;
-        for (size_t di = 0; di < devs.size(); ++di)
+        for (size_t di = 0; di < devs.size(); ++di) {
+            if (chunks[di] == nullptr) continue;
             workers[di]->submit([this, di, &run, &errs] {
                 std::string e;
                 if (!run_dev_chunks((int) di, run, e)) errs[di] = e.empty() ? "a device's thread failed" : e;
             });
+        }
         size_t reported = 0;
         for (;;) {
             bool all = true;
@@ -13488,6 +14032,7 @@ struct Model::Impl {
         if (o.verbose || std::getenv("DS4_FLOW_STATS") != nullptr) {
             const double ms = now_ms() - tl;
             for (size_t di = 0; di < chunks.size(); ++di) {
+                if (chunks[di] == nullptr) continue;
                 const Chunk& c = *chunks[di];
                 if (!c.flow) continue;
                 const double db = (double) (c.io->direct_bytes() - c.io_d0) / 1e9;

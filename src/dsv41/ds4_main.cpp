@@ -116,7 +116,8 @@ void usage() {
     std::fprintf(stderr,
                  "maya-ds4 --pack <model>/maya-ds4 [--gpus 0,1,...] [--max-context N] [--reserve-mib N]\n"
                  "           [--vram-experts F] [--cpu-threads N] [--expert-profile FILE|none] [--profile-readonly] [--ssd-cache GB] [--ssd-policy lru|lfu|lfulru] [--no-expert-cache] [--verbose]\n"
-                 "           [--tp N] [--threads on|off] [--prefill-chunk N] [--dspark on|off|none|auto] [--dspark-block N] [--dspark-conf F] [--experts N|auto]\n"
+                 "           [--tp N (GGUF default: 2/4/8 visible GPUs -> adapted full TP; other counts -> layer split)] [--threads on|off] [--prefill-chunk N] [--dspark on|off|none|auto] [--dspark-block N] [--dspark-conf F] [--experts N|auto]\n"
+                 "           [--hetero-tp auto|off] [--dspark-helper on|off]\n"
                  "           [--vision on|off] [--vision-resident (--serve: keep the picture tower on the card; default: in RAM between pictures)] [--mmap-experts on|off|auto] [--parallel N (--serve: N conversations at once)]\n"
                  "           (--ids I,J,... [--images FILE] [--n N] [--dump-logits FILE] | --serve\n"
                  "           | --encode-image FILE.rgb --size WxH --dump-image OUT\n"
@@ -2535,9 +2536,14 @@ int main(int argc, char** argv) {
         else if (a == "--no-expert-cache") o.expert_cache = false;
         else if (a == "--dspark") {
             const std::string v = val("--dspark");
+            if (v != "on" && v != "off" && v != "none" && v != "auto") {
+                std::fprintf(stderr, "--dspark takes on|off|none|auto\n");
+                return 2;
+            }
             spec = v != "off";
             o.dspark = v != "none";   // none: not even loaded
             o.dspark_auto = v == "auto";
+            o.dspark_on_explicit = v == "on";
         } else if (a == "--dspark-conf") o.dspark_conf = (float) std::atof(val("--dspark-conf").c_str());
         else if (a == "--experts") {
             const std::string v = val("--experts");
@@ -2545,7 +2551,19 @@ int main(int argc, char** argv) {
         }
         else if (a == "--dspark-block") o.dspark_block = std::max(0, std::atoi(val("--dspark-block").c_str()));
         else if (a == "--dspark-depth") g_spec_depth = std::max(1, std::atoi(val("--dspark-depth").c_str()));
-        else if (a == "--tp") o.tp = std::max(1, std::atoi(val("--tp").c_str()));
+        else if (a == "--tp") { o.tp = std::max(1, std::atoi(val("--tp").c_str())); o.tp_explicit = true; }
+        else if (a == "--hetero-tp") {
+            const std::string v = val("--hetero-tp");
+            if (v == "auto") o.hetero_tp = true;
+            else if (v == "off") o.hetero_tp = false;
+            else { std::fprintf(stderr, "--hetero-tp takes auto|off\n"); return 2; }
+        }
+        else if (a == "--dspark-helper") {
+            const std::string v = val("--dspark-helper");
+            if (v == "on") o.dspark_helper = true;
+            else if (v == "off") o.dspark_helper = false;
+            else { std::fprintf(stderr, "--dspark-helper takes on|off\n"); return 2; }
+        }
         else if (a == "--prefill-chunk") o.prefill_chunk = std::max(0, std::atoi(val("--prefill-chunk").c_str()));
         else if (a == "--threads") o.threads = val("--threads") != "off";
         else if (a == "--vision") o.vision = val("--vision") != "off";
@@ -2598,6 +2616,19 @@ int main(int argc, char** argv) {
             usage();
             return 2;
         }
+    }
+    if (o.hetero_tp && o.tp_explicit) {
+        std::fprintf(stderr, "ds4: explicit --tp has priority: --hetero-tp auto is ignored\n");
+        o.hetero_tp = false;
+    }
+    if (o.dspark_helper && (!o.hetero_tp || !o.dspark_on_explicit)) {
+        std::fprintf(stderr, "ds4: --dspark-helper on needs --hetero-tp auto and explicit --dspark on; helper disabled\n");
+        o.dspark_helper = false;
+    }
+    if (o.dspark_helper && !strata::ds4::dspark_helper_experimental_enabled()) {
+        std::fprintf(stderr, "ds4: --dspark-helper on: DSpark helper-only is experimental and disabled by default; "
+                             "helper disabled (set DS4_DSPARK_HELPER_EXPERIMENTAL=1 to allow)\n");
+        o.dspark_helper = false;
     }
     if (pack_info_mode) {   // the pack's description only: no device, no weights, no lock
         if (o.pack.empty()) {
