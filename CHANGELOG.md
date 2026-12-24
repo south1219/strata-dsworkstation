@@ -10,8 +10,8 @@ fork release version is also the internal application version.
 ### Changed
 
 - Engine `0.1.59.4`: RAM allocation optimized. To avoid RAM auto paging triggered, the engine now automatically limits the physical RAM usage for CPU experts storage.
-- Client supports engine `0.1.59.4`.
-- A manual `import engine packages` entry added.
+- Client: engine `v0.1.59.4` support added.
+- A manual `import engine packages` entry added, and bug fixes.
 
 ### Assets
 
@@ -27,7 +27,7 @@ fork release version is also the internal application version.
   CPU-native chunked prefill enabled by default where its single-trunk-group
   conditions are legal; DSpark helper-only kept experimental and disabled by
   default; stale chunk/helper warnings corrected.
-- Client supports engine `0.1.59.3` and bug fixes.
+- Client: engine `v0.1.59.3` support added and bug fixes.
 - DeepSeek planner no longer writes an explicit `--tp`: it now follows the engine's
   own default split and updates its display text accordingly.
 - Added `--hetero-tp` and `--dspark-helper` to the DeepSeek argument pass-through
@@ -43,7 +43,7 @@ fork release version is also the internal application version.
 ### Changed
 
 - Engine fixes, now the engine can correctly load and run engram shards with Q5_K, Q8_0, and BF16 quants.
-- v0.1.59.2 engine support added.
+- Client: engine `v0.1.59.2` support added.
 - README files updated.
 
 ### Assets

@@ -9,8 +9,8 @@ Full history: [CHANGELOG.md](CHANGELOG.md)
 ## Changes in this release
 
 - Engine `0.1.59.4`: RAM allocation optimized. To avoid RAM auto paging triggered, the engine now automatically limits the physical RAM usage for CPU experts storage.
-- Client supports engine `0.1.59.4`.
-- A manual `import engine packages` entry added.
+- Client: engine `0.1.59.4` support added.
+- A manual `import engine packages` entry added, and bug fixes.
 
 ## Assets
 
