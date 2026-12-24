@@ -173,11 +173,16 @@ def _remove_older(dest: Path, keep: str) -> None:
 
 
 def install_package(dest: Path, package: str | os.PathLike, *, emit: Callable[[str], None] = print,
-                    allow_unsigned: bool = False) -> Path | None:
+                    allow_unsigned: bool = False, keep_current: bool = False, outcome: dict | None = None) -> Path | None:
     """Install a DeepSeek engine package the person downloaded from the release page (a .tar.gz / .zip, or the unpacked folder) into `dest`.
     Checked before anything is installed: it is a DeepSeek engine package for this system, its manifest is signed by a key Strata trusts, and every
     file matches the hash in the manifest.  A locally selected file may explicitly allow an unsigned package; the file hashes are still checked.
-    Returns the new strata-dsv41, or None with a plain line through `emit`."""
+    Returns the new strata-dsv41, or None with a plain line through `emit`.
+
+    `keep_current` is the manual-import add-only mode: other installed packages are kept and an existing selection is pinned
+    before the new package appears, so it stays the engine in use.  An already installed target is never overwritten: the
+    same manifest+files is a no-op, a different package with that version is refused.  `outcome` (optional) receives
+    changed / already and the folder names.  The automatic update path calls this with the default False."""
     from strata_control import engine_component as ec, signing, updater
     from strata_control.targets import host_platform
 
@@ -235,11 +240,38 @@ def install_package(dest: Path, package: str | os.PathLike, *, emit: Callable[[s
         name = f"{component.version}-{component.platform}-{component.backend}" + (f"-{component.variant}" if component.variant else "")
         dest.mkdir(parents=True, exist_ok=True)
         target = dest / name
+        if keep_current:
+            from strata_control import dsv41_paths
+            before = find(dest)
+            if before is not None and before.is_file():
+                dsv41_paths.set_pin(dest, before.parent.name)       # an automatic newest would otherwise change on the new arrival
+                if outcome is not None:
+                    outcome["previous"] = before.parent.name
+            if target.exists():
+                try:
+                    same = updater._manifest_sha(root) == updater._manifest_sha(target)
+                    if same:
+                        ec.verify(ec.read_manifest(target), full=True)
+                except (updater.UpdateError, ec.ComponentProblem, OSError, ValueError):
+                    same = False
+                if same:
+                    emit(f"DeepSeek engine {component.version} is already installed; the current engine was not changed")
+                    if outcome is not None:
+                        outcome.update(changed=False, already=True, version=component.version, folder=target.name)
+                    return target / exe_name()
+                emit(f"DeepSeek engine {component.version} is already installed with different files; nothing was changed. "
+                     "Remove the installed copy before importing this package.")
+                if outcome is not None:
+                    outcome.update(changed=False, already=False, conflict=True, version=component.version, folder=target.name)
+                return None
         shutil.rmtree(target, ignore_errors=True)
         shutil.move(str(root), str(target))
         if os.name != "nt":
             (target / exe_name()).chmod(0o755)
-        _remove_older(dest, target.name)
+        if not keep_current:
+            _remove_older(dest, target.name)
+        if outcome is not None:
+            outcome.update(changed=True, already=False, version=component.version, folder=target.name)
         emit(f"DeepSeek engine {component.version} ({component.backend}) checked (signed, every file matches) and installed: {target}")
         return target / exe_name()
     except (updater.UpdateError, ec.ComponentProblem, OSError) as exc:

@@ -15,7 +15,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packaging"))
 import feed_tool  # noqa: E402
 import package_engine  # noqa: E402
-from strata_control import components, dsv41_engine, engine_component as ec, signing  # noqa: E402
+from strata_control import components, dsv41_engine, dsv41_paths, engine_component as ec, signing, updater  # noqa: E402
 from strata_control.targets import host_platform  # noqa: E402
 from tests.terminal import update_fixture as fx  # noqa: E402
 
@@ -197,6 +197,57 @@ class ManualPackage(Dsv41Engine):
         shutil.copy(archive, dest / archive.name)
         (dest / "readme.txt").write_text("x")
         self.assertEqual([p.name for p in dsv41_engine.pending(dest)], [archive.name])
+
+    def manual_file(self, archive):
+        ctx = updater.Context(components=self.root / "components", source=self.server.url + "/strata-feed.json",
+                              trusted=signing.load_trusted_keys(), hardware=self.hw, environ=dict(os.environ),
+                              state_base=self.root / "state", serving=lambda: [], poll=0.01)
+        return updater.install_engine_file(ctx, archive)
+
+    def test_manual_file_import_is_add_only_for_deepseek(self):
+        dest = self.root / "install" / "engine-dsv41"
+        _f49, a49 = self.archive("0.1.49")
+        first = self.manual_file(a49)
+        old = dsv41_engine.find(dest).parent.name
+        self.assertEqual((first["status"], first["changed"], first["active"]), ("updated", True, True))
+        self.assertEqual(dsv41_paths.pinned(dest), old)
+        _f50, a50 = self.archive("0.1.50")
+        second = self.manual_file(a50)
+        self.assertEqual((second["status"], second["changed"], second["active"]), ("installed", True, False))
+        self.assertEqual(second["installed_after"]["version"], "0.1.50")
+        self.assertIn("was added", second["note"])
+        self.assertEqual(dsv41_engine.find(dest).parent.name, old)
+        self.assertEqual(dsv41_paths.pinned(dest), old)
+        self.assertEqual(sorted(p.name for p in dest.iterdir() if p.is_dir()),
+                         sorted([old, "0.1.50-" + old.split("-", 1)[1]]))
+
+    def test_manual_file_import_of_the_same_build_is_a_noop(self):
+        dest = self.root / "install" / "engine-dsv41"
+        _f49, a49 = self.archive("0.1.49")
+        self.manual_file(a49)
+        only = dsv41_engine.find(dest).parent.name
+        before = (dest / only / EXE).read_bytes()
+        again = self.manual_file(a49)
+        self.assertEqual((again["status"], again["changed"]), ("already", False))
+        self.assertEqual(dsv41_engine.find(dest).parent.name, only)
+        self.assertEqual((dest / only / EXE).read_bytes(), before)
+        self.assertEqual([p.name for p in dest.iterdir() if p.is_dir()], [only])
+
+    def test_manual_file_import_refuses_a_different_build_with_the_same_version(self):
+        dest = self.root / "install" / "engine-dsv41"
+        _f49, a49 = self.archive("0.1.49")
+        self.manual_file(a49)
+        only = dsv41_engine.find(dest).parent.name
+        before = (dest / only / EXE).read_bytes()
+        other = build(self.root / "man-other", "0.1.49", self.key, padding=37)
+        other_out = self.root / "dl-other"
+        other_out.mkdir()
+        entry = feed_tool.pack_engine(other, other_out, prefix="strata-dsv41")
+        with self.assertRaises(updater.UpdateError) as caught:
+            self.manual_file(other_out / Path(entry["url"]).name)
+        self.assertIn("already installed with different files", str(caught.exception))
+        self.assertEqual(dsv41_engine.find(dest).parent.name, only)
+        self.assertEqual((dest / only / EXE).read_bytes(), before)
 
 
 class HipPackageLibraryPath(unittest.TestCase):

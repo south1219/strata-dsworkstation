@@ -45,8 +45,11 @@ export function SettingsEngine() {
     if (!job || job.state === 'running' || handledImport.current === job.id) return;
     handledImport.current = job.id;
     if (job.state === 'done') {
-      const installed = job.result?.results?.[0]?.installed_after?.version ?? job.result?.results?.[0]?.version;
-      setSaid(installed ? tr("Engine {0} was imported.", [installed]) : (job.summary || tr("The engine package was imported.")));
+      const outcome = job.result?.results?.[0];
+      const installed = outcome?.installed_after?.version ?? outcome?.version;
+      setSaid(typeof outcome?.note === 'string' && outcome.note
+        ? outcome.note
+        : installed ? tr("Engine {0} was imported.", [installed]) : (job.summary || tr("The engine package was imported.")));
       void reload();
       void refreshNative(true);
     } else {

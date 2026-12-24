@@ -162,6 +162,7 @@ test('Engine tab imports a local engine package through the existing upload and 
   assert.match(page, /disabled=\{busy \|\| running\}/);
   assert.match(page, /liveImport\?\.state === 'running'/);
   assert.match(page, /jobErrorText\(job, native\?\.jobs \?\? \[job\]\)/);
+  assert.match(page, /typeof outcome\?\.note === 'string' && outcome\.note/);
   assert.match(page, /void reload\(\)/);
   assert.match(page, /void refreshNative\(true\)/);
   const engines = src('src/lib/engines.ts');

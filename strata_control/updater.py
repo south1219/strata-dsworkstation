@@ -1278,19 +1278,32 @@ def install_engine_file(ctx: Context, archive: Path) -> dict:
                 base = Path(install_dir) if install_dir else (ctx.components.parent / "install")
                 dest = base / dsv41_paths.DIR
                 ctx.say("verify", "Installing the DeepSeek engine", component="engine")
+                outcome = {}
                 exe = dsv41_engine.install_package(
-                    dest, archive, allow_unsigned=True,
+                    dest, archive, allow_unsigned=True, keep_current=True, outcome=outcome,
                     emit=lambda line: ctx.say("verify", line, component="engine"),
                 )
                 if exe is None:
+                    if outcome.get("conflict"):
+                        raise UpdateError(f"DeepSeek engine {component.version} is already installed with different files; "
+                                          "nothing was changed. Remove the installed copy before importing this package.", 5)
                     raise UpdateError("the DeepSeek engine package could not be installed", 5)
+                view = {"version": component.version, "backend": component.backend,
+                        "path": str(exe), "family": "deepseek"}
+                if outcome.get("already"):
+                    return {"component": "engine", "status": "already", "changed": False, "source": "file",
+                            "installed_after": view,
+                            "note": f"DeepSeek engine {component.version} is already installed; the current engine was not changed."}
+                if outcome.get("previous"):
+                    # Manual DeepSeek import is add-only: the current engine was pinned before the new folder appeared and stays in use.
+                    return {"component": "engine", "status": "installed", "changed": True, "source": "file",
+                            "installed_after": view, "active": False, "current": outcome["previous"],
+                            "note": f"DeepSeek engine {component.version} was added to the installed engines. The current engine was not changed; "
+                                    "choose Use this in Settings > Engine to switch to it."}
                 dsv41_paths.set_pin(dest, Path(exe).parent.name)
-                return {
-                    "component": "engine", "status": "updated", "changed": True, "source": "file",
-                    "installed_after": {"version": component.version, "backend": component.backend,
-                                        "path": str(exe), "family": "deepseek"},
-                    "note": f"DeepSeek engine {component.version} is installed.",
-                }
+                return {"component": "engine", "status": "updated", "changed": True, "source": "file",
+                        "installed_after": view, "active": True,
+                        "note": f"DeepSeek engine {component.version} is installed and is now the engine in use."}
             ctx.say("verify", "Checking the package signature and every file", component="engine")
             outer = ec._verifier
             signing.install_component_verifier(ctx.trusted)
