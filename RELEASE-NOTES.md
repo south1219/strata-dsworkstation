@@ -8,19 +8,9 @@ Full history: [CHANGELOG.md](CHANGELOG.md)
 
 ## Changes in this release
 
-- Engine 0.1.59.4 keeps **H_RAM = 25% of total physical RAM** available to the
-  system and other work. The default `--mmap-experts auto` copies the CPU-lane
-  experts into RAM only when they fit beside that guard; otherwise they stay in
-  the model files and the automatic RAM store is sized to `available RAM − H_RAM`.
-  Store growth stops at the same floor and runtime reclaim releases whole store
-  chunks when available RAM falls below it. Explicit `--mmap-experts` and
-  `--ssd-cache` overrides are unchanged.
-- Settings → Engine has an **Import engine package…** button for a local `.zip`,
-  `.tar.gz`, `.tgz` or `.tar.xz`. It reuses the existing engine-file installation
-  flow and shows the running job and its error message. The new labels are English
-  only for now.
-- The client recognises engine 0.1.59.4; its DeepSeek memory plan uses the same
-  quarter-of-RAM guard for the “all CPU-lane experts fit” verdict.
+- Engine `0.1.59.4`: RAM allocation optimized. To avoid RAM auto paging triggered, the engine now automatically limits the physical RAM usage for CPU experts storage.
+- Client supports engine `0.1.59.4`.
+- A manual `import engine packages` entry added.
 
 ## Assets
 

@@ -9,17 +9,9 @@ fork release version is also the internal application version.
 
 ### Changed
 
-- Engine `0.1.59.4`: the automatic expert-memory paths keep `H_RAM`, one quarter
-  of total physical RAM, free. `--mmap-experts auto` copies the CPU-lane experts
-  only when they fit beside that guard; otherwise it uses the RAM store, whose
-  automatic budget, growth floor and runtime reclaim are all bounded by
-  `H_RAM`. The default remains `auto`; explicit `--mmap-experts` and
-  `--ssd-cache` overrides are unchanged.
-- Client supports engine `0.1.59.4`: its DeepSeek memory plan uses the same
-  quarter-of-RAM guard when deciding whether all CPU-lane experts fit.
-- Settings → Engine has an English `Import engine package…` button. It reuses the
-  existing local engine-file upload, verification, installation and job status
-  flow; no model is loaded by the import.
+- Engine `0.1.59.4`: RAM allocation optimized. To avoid RAM auto paging triggered, the engine now automatically limits the physical RAM usage for CPU experts storage.
+- Client supports engine `0.1.59.4`.
+- A manual `import engine packages` entry added.
 
 ### Assets
 
@@ -35,7 +27,7 @@ fork release version is also the internal application version.
   CPU-native chunked prefill enabled by default where its single-trunk-group
   conditions are legal; DSpark helper-only kept experimental and disabled by
   default; stale chunk/helper warnings corrected.
-- Client bug fixes.
+- Client supports engine `0.1.59.3` and bug fixes.
 - DeepSeek planner no longer writes an explicit `--tp`: it now follows the engine's
   own default split and updates its display text accordingly.
 - Added `--hetero-tp` and `--dspark-helper` to the DeepSeek argument pass-through
