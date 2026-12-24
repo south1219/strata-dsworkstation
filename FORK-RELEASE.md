@@ -97,9 +97,12 @@ Control: python -m compileall strata_control
 Engine:  build / load result for the exact binary used in the release
 ```
 
-Also record what was not tested. The current development session has verified
-Host typecheck/build and a `UD-Q3_K_XL` load with `context=65536` and
-`--mmap-experts on`; it has not verified every UD set end-to-end.
+Also record what was not tested. For v0.2.13-dsworkstation.5 the development
+session verified Host typecheck/build and the focused Settings > Engine import
+tests, the client DeepSeek H_RAM planner tests, the engine build and H_RAM unit
+checks, and a `UD-Q4_K_XL` load with engine 0.1.59.4 (`context=131072`,
+`--mmap-experts auto`). It has not verified every UD set end-to-end; the GUI
+import flow and the installed release are for the owner's manual testing.
 
 ## Tag and release
 
