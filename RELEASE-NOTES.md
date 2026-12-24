@@ -45,7 +45,7 @@ release asset.
 - The standalone engine package declares only `sm_86`; other compute capabilities have not been validated.
 - Automatic updates are not disabled in this build; an upstream update may replace fork behaviour. This is planned for a later revision.
 - DSpark helper-only is experimental and disabled by default; enable it only with `DS4_DSPARK_HELPER_EXPERIMENTAL=1` and treat it as unsupported for production use.
-- The new import button is English-only; other interface strings keep their existing translations.
+- Some of the multi-language translation is TBD.
 - The engine ZIP contains NVIDIA cuBLAS runtime DLLs. The redistribution basis is documented in the README under the NVIDIA CUDA EULA.
 
 ## Licence and attribution
