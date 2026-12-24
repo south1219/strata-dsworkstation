@@ -18,6 +18,7 @@
 #include "ds4_model.hpp"
 #include "ds4_pick_rule.hpp"
 #include "ds4_experts_rule.hpp"
+#include "ds4_ram_guard.hpp"
 #include "ds4_engram_io.hpp"
 
 #include "ds4_gguf.cuh"
@@ -295,6 +296,38 @@ uint64_t ram_avail() {
         cg = sl == 0 || sl == std::string::npos ? "/" : cg.substr(0, sl);
     }
     return avail;
+}
+
+// Installed physical RAM, the basis of the automatic paths' H_RAM guard (~0: not known).
+// Linux's MemTotal is used as the physical figure; a cgroup's tighter effective limit is
+// deliberately not applied here: H_RAM is the simple quarter of the machine's RAM.
+uint64_t ram_total() {
+#if defined(_WIN32)
+    return os::commit().ram;
+#else
+    uint64_t total = 0;
+    {
+        std::istringstream mi(read_file("/proc/meminfo"));
+        std::string k;
+        uint64_t kb = 0;
+        while (mi >> k >> kb) {
+            if (k == "MemTotal:") total = kb << 10;
+            mi.ignore(64, '\n');
+        }
+    }
+    return total != 0 ? total : ~uint64_t{0};
+#endif
+}
+
+// H_RAM: one quarter of the PC's total physical RAM is kept available for the system, the
+// owner's programs, the page cache and the engine's other buffers.  The old 8 GiB fallback is
+// used only when the total cannot be read (it never is on the supported Windows and Linux hosts).
+uint64_t ram_guard() {
+    static const uint64_t guard = [] {
+        const uint64_t total = ram_total();
+        return total == 0 || total == ~uint64_t{0} ? uint64_t{8} << 30 : strata::ds4::ram_guard_bytes(total);
+    }();
+    return guard;
 }
 
 // the device memory the experts' placement may count on: cudaMemGetInfo's free, but on an integrated NVIDIA GPU on Linux
@@ -1270,7 +1303,7 @@ struct Model::Impl {
     bool file_experts = false;
     bool views = true;   // false: the shards' views are dropped after the load (DS4_NO_VIEW=1)
     uint64_t warm_bytes = 0;
-    static constexpr uint64_t kRamMargin = 8ull << 30;   // RAM left to the rest (the system, the page cache's churn)
+    static constexpr uint64_t kRamMargin = 8ull << 30;   // explicit --mmap-experts off and page-cache warm margin; auto uses ram_guard() (H_RAM)
     uint8_t* file_part(const Layer& l, int e) const {
         return pk.maps[(size_t) l.region_file[(size_t) e]].first + l.region_off[(size_t) e];
     }
@@ -2994,7 +3027,7 @@ struct Model::Impl {
         }
         // whether the CPU lane's experts are read in place (--mmap-experts; auto: the pack's expert bytes beyond what the
         // GPUs can take - their free memory less the other weights and the prompt path's buffers - do not fit the RAM
-        // this process can get beside kRamMargin), decided here because it sets the prompt chunk's default: in place
+        // this process can get beside H_RAM), decided here because it sets the prompt chunk's default: in place
         // every chunk streams every expert VRAM does not hold from the files, so the larger the chunk the fewer times
         if (pk.gguf) file_experts = true;   // (a GGUF's: the files stay their source - copy_experts copies them into RAM
                                             // after VRAM's are in, by --mmap-experts)
@@ -3012,7 +3045,7 @@ struct Model::Impl {
                 room += std::max(0.0, (double) d.free0 - (double) ((size_t) o.reserve_mib << 20) -
                                           (prompt_par ? 1.5 : 0.4) * (1 << 30)) *
                         o.vram_experts;
-            file_experts = exp_b - std::max(0.0, room - other_b) + (double) kRamMargin > (double) ram_avail();
+            file_experts = exp_b - std::max(0.0, room - other_b) + (double) ram_guard() > (double) ram_avail();
         }
         // The default prompt chunk, one rule (ds4_experts_rule.hpp: prefill_chunk_default).  Measured: the chunked pass streams the experts the GPUs
         // do not hold once per chunk, so where they hold less than half of them a larger chunk is fewer passes (1 x R9700 + 251 GB, 8K prompt:
@@ -6290,7 +6323,7 @@ struct Model::Impl {
 
     // a GGUF's CPU-lane experts copied into RAM (copy_mode), decided once VRAM's are in - on a unified-memory APU the GPU
     // has taken its share of the RAM by then, so the copies only get what it leaves.  `hot`: the CPU lane's experts, the
-    // most-routed first.  --mmap-experts off: all that fit beside kRamMargin (a warning if not all do); on and auto:
+    // most-routed first.  --mmap-experts auto uses H_RAM; explicit off: all that fit beside kRamMargin (a warning if not all do); on:
     // none - read in place: the page cache follows a conversation's experts where a static set (the profile's
     // hottest) does not (the RAM tier's lesson), and copies that all fit were no faster; DS4_COPY_GB=<n>: the
     // hottest n GB (the static hybrid, for tests).  Each copy in NH parts on the NUMA nodes (DS4_COPY_NUMA=1: one), read from the files in file
@@ -6321,7 +6354,10 @@ struct Model::Impl {
                                  "(DS4_COPY_HUGETLB=0 keeps the ordinary arena)\n", (double) pool_free / 1e9, all / 1e9);
         bool arena_all_huge = huge_arena;   // (every chunk really from the pool: the pin below needs that)
         const double pool = huge_arena ? (double) pool_free : 0.0;
-        const double can = std::min(avail == ~uint64_t{0} ? 1e300 : std::max(0.0, (double) avail - (double) kRamMargin) + pool,
+        // auto keeps H_RAM (a quarter of total physical RAM) available for everything else;
+        // an explicit --mmap-experts off keeps its old 8 GiB margin.
+        const uint64_t margin = o.mmap_experts < 0 ? ram_guard() : kRamMargin;
+        const double can = std::min(avail == ~uint64_t{0} ? 1e300 : std::max(0.0, (double) avail - (double) margin) + pool,
                                     commit_room());
         // (auto: none - copies that all fit were measured no faster than the page cache: the CPU lane's rows are
         // compute-bound, ~46 GB/s from either on 2 Xeon sockets, NUMA parts included; a part copied cost decode speed
@@ -6330,19 +6366,19 @@ struct Model::Impl {
         if (const char* v = std::getenv("DS4_COPY_GB")) budget = std::atof(v) * 1e9;
         if (o.mmap_experts < 0 && auto_copy_all && all > can)
             std::fprintf(stderr, "ds4: the CPU lane's experts (%.1f GB) do not all fit the RAM this process can get now (%.1f GB beside %.0f GB for "
-                                 "the rest): read in place from the model's files (--mmap-experts off copies what fits)\n", all / 1e9, can / 1e9, kRamMargin / 1e9);
+                                 "the rest): read in place from the model's files (--mmap-experts off copies what fits)\n", all / 1e9, can / 1e9, margin / 1e9);
         if (o.mmap_experts == 0 && all > can)
             std::fprintf(stderr, "ds4: --mmap-experts off: the CPU lane's experts (%.1f GB) do not all fit the RAM this "
                                  "process can get (%.1f GB beside %.0f GB for the rest) - the most-routed copied, the "
-                                 "others read in place\n", all / 1e9, can / 1e9, kRamMargin / 1e9);
+                                 "others read in place\n", all / 1e9, can / 1e9, margin / 1e9);
         if (auto_copy_all && budget > 0)
             std::fprintf(stderr, "ds4: --mmap-experts auto: the CPU lane's experts (%.1f GB) fit the RAM this process can get (%.1f GB beside %.0f GB for "
-                                 "the rest): copied in at load, no demand store (--mmap-experts on keeps them in place)\n", all / 1e9, can / 1e9, kRamMargin / 1e9);
+                                 "the rest): copied in at load, no demand store (--mmap-experts on keeps them in place)\n", all / 1e9, can / 1e9, margin / 1e9);
         if (budget <= 0) {
             if (o.verbose)
                 std::fprintf(stderr, "ds4: the CPU lane's experts (%.1f GB) stay in place: the RAM this process can get "
                                      "(%.1f GB beside %.0f GB for the rest) does not hold them all\n",
-                             all / 1e9, can / 1e9, kRamMargin / 1e9);
+                             all / 1e9, can / 1e9, margin / 1e9);
             return true;
         }
         // NUMA parts: whole rows of each matrix, so any row count the nodes divide
@@ -6916,11 +6952,9 @@ struct Model::Impl {
     }
 
     // The most the automatic store may take: all of the trunk's routed experts (the CPU lane's are a part of them; a store larger
-    // than they are is never filled), never less than the old 48 GB.  A PC whose free RAM holds them all (the 251 GB R9700 box:
-    // 115 GB of CPU-lane experts, 1 card, 2.00 set: 12.6 -> 21.4 tokens/s with the whole set resident, misses 15.4 -> 1.5 a token)
-    // gets every one; the RAM that the room below leaves (free - 12 GB) is what bounds it elsewhere.
-    // Whether the experts the GPUs will not hold (the CPU lane's: the pack's less the GPUs' share) all fit the RAM this process can get beside
-    // kRamMargin, so that --mmap-experts auto copies them in (a copied expert is the CPU lane's own memory: no page cache to lose to the
+    // than they are is never filled), never less than the old 48 GB.  Its room is RAM available less H_RAM, one quarter of the
+    // PC's total physical RAM.  The same guard decides whether --mmap-experts auto copies the CPU lane in instead (a copied
+    // expert is the CPU lane's own memory: no page cache to lose to the
     // Engram tables and the files' churn, no store indirection or miss path).  Measured, 1 x R9700 + 251 GB, 2.00 pack, warm: decode +10-15%.
     // --mmap-experts on/off and --ssd-cache N stand as given.
     bool cpu_lane_fits_ram() const {
@@ -6938,7 +6972,7 @@ struct Model::Impl {
         const double share = gpu_expert_share(&exp_b, &room, &other_b);
         if (exp_b <= 0) return false;
         const double lane = exp_b * (1.0 - std::min(1.0, share));
-        return copy_all_fits(lane, avail, (double) kRamMargin, commit_room());   // (Windows: the commit room too, not only the free RAM)
+        return copy_all_fits(lane, avail, (double) ram_guard(), commit_room());   // (Windows: the commit room too, not only the free RAM)
     }
     mutable bool auto_copy_all = false;   // (set by store_gb(): the auto size is the CPU lane's experts copied in, no demand store)
     double store_cap_gb() const {
@@ -6953,13 +6987,13 @@ struct Model::Impl {
         double gb = o.ssd_cache_gb;
         if (const char* v = std::getenv("DS4_STORE_GB")) gb = std::atof(v);
         if (!pk.gguf) gb = 0.0;
-        else if (gb < 0.0 && cpu_lane_fits_ram()) {   // auto, and the RAM holds every CPU-lane expert beside kRamMargin: they are copied in at load
+        else if (gb < 0.0 && cpu_lane_fits_ram()) {   // auto, and the RAM holds every CPU-lane expert beside H_RAM: they are copied in at load
             auto_copy_all = true;                       // (copy_experts), the demand store would only be a second, smaller copy of them
             gb = 0.0;
-        } else if (gb < 0.0) {   // auto: the RAM free now less 12 GB for the system and the owner's programs, all the experts at most
+        } else if (gb < 0.0) {   // auto: the RAM free now less H_RAM; all the experts at most
             const uint64_t avail = ram_avail();
             avail0_ = avail;
-            const double room = avail == ~uint64_t{0} ? 0.0 : (double) avail / 1e9 - 12.0;
+            const double room = (double) strata::ds4::ram_room_bytes(avail, ram_guard()) / 1e9;
             gb = room >= 4.0 ? std::min(store_cap_gb(), room) : 0.0;
         }
         return cached = gb;
@@ -6983,7 +7017,7 @@ struct Model::Impl {
         }
         const bool uma = strata::ds4::store_gpu_shares_ram(any_integrated, avail0_, avail);
         const double ctx_gb = uma ? 1.1e-4 * std::max(0.0, (double) o.max_context - 16384.0) : 0.0;
-        const double room = (double) avail / 1e9 - 12.0 - ctx_gb;
+        const double room = (double) avail / 1e9 - (double) ram_guard() / 1e9 - ctx_gb;
         const double now = room >= 4.0 ? std::min(store_cap_gb(), room) : 0.0;
         if (now < gb)
             std::fprintf(stderr, "ds4: RAM store: %.1f GB of RAM free after the GPU's weights: store sized %.1f GB, not %.1f\n",
@@ -6994,6 +7028,8 @@ struct Model::Impl {
         const double gb = store_gb_now();
         if (gb <= 0.0 || L.empty() || L[0].lay.fmt != gg::kFmtMXFP4 || !file_experts) return;
         if (o.ssd_cache_gb < 0.0 && !std::getenv("DS4_STORE_GB")) {   // (the auto size: say when it holds less than the CPU lane's experts)
+            std::fprintf(stderr, "ds4: H_RAM: %.1f GB left for the rest (one quarter of %.1f GB total physical RAM); auto RAM store up to %.1f GB\n",
+                         (double) ram_guard() / 1e9, (double) ram_total() / 1e9, gb);
             double exp_b = 0;
             const double share = gpu_expert_share(&exp_b), lane_gb = exp_b * (1.0 - std::min(1.0, share)) / 1e9;
             if (lane_gb > gb + 1.0 && o.verbose)
@@ -7017,7 +7053,8 @@ struct Model::Impl {
         ExpertStore::Cfg cfg;
         cfg.budget_bytes = (size_t) (gb * 1e9);
         cfg.threads = std::getenv("DS4_STORE_THREADS") ? std::atoi(std::getenv("DS4_STORE_THREADS")) : 8;
-        cfg.floor_bytes = (size_t) (std::getenv("DS4_STORE_FLOOR_GB") ? std::atof(std::getenv("DS4_STORE_FLOOR_GB")) : 8.0) << 30;
+        if (const char* v = std::getenv("DS4_STORE_FLOOR_GB")) cfg.floor_bytes = (size_t) (std::atof(v) * (1ull << 30));
+        else cfg.floor_bytes = (size_t) ram_guard();   // growth stops rather than take RAM below H_RAM
         cfg.policy = (ExpertStore::Policy) (std::getenv("DS4_STORE_POLICY") ? std::atoi(std::getenv("DS4_STORE_POLICY")) : o.ssd_policy);
         cfg.ram_avail = [] { return ram_avail(); };
         cfg.reserve = (size_t) (std::getenv("DS4_STORE_RESERVE") ? std::atoi(std::getenv("DS4_STORE_RESERVE")) : 192);
@@ -9582,17 +9619,21 @@ struct Model::Impl {
         store_sync();
         store_watch();
     }
-    // the store gives RAM back when the PC runs short (the owner opened something): below 4 GB free, a 0.7 GB chunk at a time
-    // until 5 GB are free again (checked every 16 windows); it grows again by itself once 8 GB beside its chunk are free
+    // The store gives RAM back when the owner opens something: if available RAM falls below H_RAM, release just enough
+    // whole ExpertStore chunks to restore that guard (checked every 16 windows).  shrink_chunks stops at a busy chunk;
+    // it tries again next tick.  Growth stops at the same H_RAM floor, so the freed chunks are not immediately taken back.
     void store_watch() {
         if (!store) return;
         static int tick = 0;
         if (++tick % 16 != 0) return;
+        const uint64_t guard = ram_guard();
         const uint64_t avail = ram_avail();
-        if (avail == ~uint64_t{0} || avail >= (4ull << 30)) return;
-        const size_t chunks = 1 + (size_t) (((5ull << 30) - avail) / (700ull << 20));
-        const size_t n = store->shrink_chunks(chunks);
-        if (n > 0) std::fprintf(stderr, "ds4: RAM store: %.1f GB free: gave back %zu chunks (%zu slots left)\n", avail / 1e9, n, store->slots_allocated());
+        const uint64_t chunks = strata::ds4::ram_reclaim_chunks(avail, guard, (uint64_t) store->chunk_bytes());
+        if (chunks == 0) return;
+        const size_t n = store->shrink_chunks((size_t) chunks);
+        if (n > 0)
+            std::fprintf(stderr, "ds4: RAM store: %.1f GB free is below the %.1f GB H_RAM guard: gave back %zu chunks (%zu slots left)\n",
+                         avail / 1e9, guard / 1e9, n, store->slots_allocated());
     }
     void cache_tick_swaps(int T) {
         if (!o.expert_cache || cache_ths.empty()) return;

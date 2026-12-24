@@ -48,12 +48,12 @@ struct Options {
     bool profile_readonly = false;
     bool expert_cache = true;         // experts move between VRAM and the CPU lane as they are used
     // the CPU lane's experts read in place from the model's files, the page cache keeping what fits, instead of
-    // copied into RAM: 1 on, 0 off, -1 (auto) where the RAM this process can get does not hold them
+    // copied into RAM: 1 on, 0 off, -1 auto (the default: copy only when the lane fits beside H_RAM)
     int mmap_experts = -1;
     // the experts the VRAM leaves over are cached in RAM by a store of their own (ds4_store.hpp): whole experts read unbuffered into
     // slots, a replacement policy (0 lru, 1 lfu, 2 lfu then lru), filled on demand and by the lookahead's guesses.  GB of RAM at
-    // most (never past the RAM the process can still get less 8 GB); 0: off, the OS page cache as before
-    double ssd_cache_gb = -1.0;   // < 0: auto (the RAM the process can get less a floor, at most 48 GB; off below 4 GB), 0: off
+    // most (never past the RAM the process can still get less H_RAM, one quarter of total physical RAM); 0: off, the OS page cache as before
+    double ssd_cache_gb = -1.0;   // < 0: auto (available RAM less H_RAM, all the CPU-lane experts at most; off below 4 GB), 0: off
     int ssd_policy = 0;
     // dspark_auto: the drafter is loaded only where the routed experts fit the GPUs (more than 1.5x what they have, the verify rounds
     // read 3.3x the bytes of a token and measured no faster than plain decoding, and the drafter's 7 GB of experts take the VRAM the

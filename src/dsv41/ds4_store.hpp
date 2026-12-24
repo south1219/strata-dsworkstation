@@ -116,6 +116,7 @@ public:
     }
 
     size_t slot_bytes() const { return slot_bytes_; }
+    size_t chunk_bytes() const { return kChunk * slot_bytes_; }   // one committed growth/shrink unit of the arena
     size_t slots_allocated() const { return nalloc_; }
     size_t slots_max() const { return nmax_; }
     const Stats& stats() const { return st_; }

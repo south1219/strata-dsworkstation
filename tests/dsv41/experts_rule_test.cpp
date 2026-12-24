@@ -1,6 +1,7 @@
 // Strata. The experts-per-word rule of the DeepSeek V4.1 engine (src/dsv41/ds4_experts_rule.hpp): 5 on a card with 16 GiB or less, 6
 // elsewhere, --experts overrides, DS4_TOPK over both.  No GPU needed.
 #include "ds4_experts_rule.hpp"
+#include "ds4_ram_guard.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -12,6 +13,9 @@ using strata::ds4::attn_slab_rows;
 using strata::ds4::staging_ring_mb;
 using strata::ds4::store_gpu_shares_ram;
 using strata::ds4::profile_size_fits;
+using strata::ds4::ram_guard_bytes;
+using strata::ds4::ram_room_bytes;
+using strata::ds4::ram_reclaim_chunks;
 
 static int fails = 0;
 #define CHECK_EQ(a, b)                                                                              \
@@ -236,6 +240,33 @@ int main() {
         CHECK_EQ(copy_all_fits(120 * GB, (uint64_t) (40 * GB), margin, 60 * GB), 0);
         // a 192 GB Windows PC with a 4 GB page file: 150 GB free RAM but only 100 GB of commit room: no
         CHECK_EQ(copy_all_fits(108 * GB, (uint64_t) (150 * GB), margin, 100 * GB), 0);
+    }
+    // 0.1.59.4 H_RAM: one quarter of total physical RAM.  auto keeps it for the rest; the old 8 GiB
+    // margin stays for an explicit --mmap-experts off and for page-cache warming.
+    {
+        const uint64_t G = 1ull << 30;
+        const uint64_t H = ram_guard_bytes(256 * G);
+        CHECK_EQ(H, 64 * G);
+        CHECK_EQ(ram_guard_bytes(64 * G), 16 * G);
+        CHECK_EQ(ram_guard_bytes(1 * G), G / 4);             // integer bytes, no rounding up
+        CHECK_EQ(ram_room_bytes(256 * G, H), 192 * G);       // auto store: available - H_RAM
+        CHECK_EQ(ram_room_bytes(64 * G, H), 0);              // already inside H_RAM: no private store room
+        CHECK_EQ(ram_room_bytes(64 * G - 1, H), 0);
+        CHECK_EQ(ram_room_bytes(~uint64_t{0}, H), 0);         // RAM not known
+        // The 4 x RTX 3080 20 GB / 256 GiB PC at 128K: 235.7 GB CPU lane, 248.7 GB available (10^9).
+        // The old 8 GiB margin allowed the copy; H_RAM leaves the lane plus 68.6 GB over budget.
+        CHECK_EQ(copy_all_fits((double)235700000000ull, (uint64_t)248700000000ull, (double)H, 1e300), 0);
+        CHECK_EQ(copy_all_fits((double)179'000'000'000ull, (uint64_t)248700000000ull, (double)H, 1e300), 1);
+        // The 251 GB R9700 box's 108 GB lane still copies beside 64 GiB H_RAM when 236 GiB is free.
+        CHECK_EQ(copy_all_fits((double)(108 * G), (uint64_t)(236 * G), (double)H, 1e300), 1);
+        // Store growth/reclaim: whole chunks cover the shortfall below H_RAM, never past H_RAM.
+        CHECK_EQ(ram_reclaim_chunks(64 * G, H, G), 0);
+        CHECK_EQ(ram_reclaim_chunks(64 * G - 1, H, G), 1);
+        CHECK_EQ(ram_reclaim_chunks(60 * G, H, G), 4);
+        CHECK_EQ(ram_reclaim_chunks(60 * G, H, 2 * G), 2);
+        CHECK_EQ(ram_reclaim_chunks(59 * G, H, 2 * G), 3);
+        CHECK_EQ(ram_reclaim_chunks(60 * G, H, 0), 0);
+        CHECK_EQ(ram_reclaim_chunks(~uint64_t{0}, H, G), 0);
     }
     // ---- DS4_DEFAULTS=026: every rule gives v0.2.6's answer (the last argument v026 = true); an explicit variable / flag still wins; the six old
     // DS4_*=0 switches keep working with v026 = false
