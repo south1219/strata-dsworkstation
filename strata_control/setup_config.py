@@ -638,8 +638,9 @@ def dsv41_config_for(inp: Dsv41Inputs, lib) -> Dsv41Config:
     # engine's default), and <pack>/expert-profile.bin is read from the pack folder without a flag.  The layer-major chunked prompt
     # is the engine's own default (1024 on a single card whose cards hold most of the experts; its own choice for several); on a
     # unified-memory APU the chunk is written out instead (dsv41_prefill_chunk_args: 8,192 reads 11-15% faster there).
-    # 0.1.59.3: CPU-native chunk is also the engine's own default decision (no DS4_CHUNK_CPU_NATIVE env is written here);
+    # 0.1.59.3+: CPU-native chunk is also the engine's own default decision (no DS4_CHUNK_CPU_NATIVE env is written here);
     # this function only optionally sets the chunk size for the APU.
+    # 0.1.59.4: automatic expert memory paths keep H_RAM, a quarter of total physical RAM, free (no client flag needed).
     # --dspark-conf 0.65: the drafts' confidence floor (H100 replay, DSPARK-DEFAULTS.md: within 0.01-0.02 of the per-class best,
     # never below 0.3).  The engine has no flag for the draft block (3 in the same table): it reads the block size from the pack,
     # so only the floor is written.

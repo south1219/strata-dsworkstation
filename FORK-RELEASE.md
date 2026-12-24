@@ -11,7 +11,7 @@ Planned repository: <https://github.com/south1219/strata-dsworkstation>.
 ```text
 Repository: strata-dsworkstation
 Branch:     dsworkstation
-Tag:        v0.2.13-dsworkstation.4
+Tag:        v0.2.13-dsworkstation.5
 Release:    Strata 0.2.13 dsworkstation — higher-precision DeepSeek V4.1
 ```
 
@@ -105,8 +105,8 @@ Host typecheck/build and a `UD-Q3_K_XL` load with `context=65536` and
 
 ```text
 git push origin dsworkstation
-git tag -a v0.2.13-dsworkstation.4 -m "Strata 0.2.13 dsworkstation unofficial fork"
-git push origin v0.2.13-dsworkstation.4
+git tag -a v0.2.13-dsworkstation.5 -m "Strata 0.2.13 dsworkstation unofficial fork"
+git push origin v0.2.13-dsworkstation.5
 ```
 
 Create a GitHub Release targeting the new tag and mark it as an unofficial
@@ -115,8 +115,8 @@ fork/pre-release.
 Release assets (only these two):
 
 ```text
-Strata-0.2.13-dsworkstation.4-windows-x64-setup.exe
-Strata-0.2.13-dsworkstation.4-engine-0.1.59.3-windows-x86_64-cuda-cuda13.zip
+Strata-0.2.13-dsworkstation.5-windows-x64-setup.exe
+Strata-0.2.13-dsworkstation.5-engine-0.1.59.4-windows-x86_64-cuda-cuda13.zip
 ```
 
 Do not upload a minimal patch, source ZIP, engine-source ZIP or checksum file.
@@ -124,7 +124,7 @@ Record the SHA-256 hashes of the two assets in the release notes instead.
 
 The Windows installer is built from this source tree and contains the client,
 Host and Control, but no model weights or engine. The separate engine ZIP is
-the unsigned local `engine-component.json` package for `0.1.59.3`; it carries
+the unsigned local `engine-component.json` package for `0.1.59.4`; it carries
 cuBLAS runtime DLLs whose distribution basis is recorded in the README.
 
 ## Repository metadata

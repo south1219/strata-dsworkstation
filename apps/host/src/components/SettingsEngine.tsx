@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { localeTag, tr } from '../lib/i18n';
-import { useNative } from '../lib/native';
-import { changeInstalledEngine, engineMake, engineSize, modelsNeedingNewer, useEngineList, type InstalledEngine } from '../lib/engines';
+import { refreshNative, useNative, type NativeJob } from '../lib/native';
+import { changeInstalledEngine, engineMake, engineSize, modelsNeedingNewer, uploadEngineFile, useEngineList, type InstalledEngine } from '../lib/engines';
+import { jobErrorText } from '../lib/native-job-diagnostics';
 import { ApiError } from '../lib/client';
 import { Btn, Dialog, ErrorNotice, Icon } from './ui';
 
@@ -28,10 +29,47 @@ export function SettingsEngine() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<{ message: string; detail?: string } | null>(null);
   const [said, setSaid] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const [importedJob, setImportedJob] = useState<NativeJob | null>(null);
+  const handledImport = useRef('');
+  const engineFile = useRef<HTMLInputElement>(null);
   const running = (native?.instances.length ?? 0) > 0;
-  const busy = !!native?.jobs.some(j => j.state === 'running') || pending;
+  const liveImport = importedJob ? (native?.jobs.find(j => j.id === importedJob.id) ?? importedJob) : null;
+  const busy = !!native?.jobs.some(j => j.state === 'running') || pending || uploading || liveImport?.state === 'running';
+  const importing = uploading || liveImport?.state === 'running';
   const groups = list?.families ?? [];
   const count = groups.reduce((sum, g) => sum + g.engines.length, 0);
+
+  useEffect(() => {
+    const job = liveImport;
+    if (!job || job.state === 'running' || handledImport.current === job.id) return;
+    handledImport.current = job.id;
+    if (job.state === 'done') {
+      const installed = job.result?.results?.[0]?.installed_after?.version ?? job.result?.results?.[0]?.version;
+      setSaid(installed ? tr("Engine {0} was imported.", [installed]) : (job.summary || tr("The engine package was imported.")));
+      void reload();
+      void refreshNative(true);
+    } else {
+      setError({ message: jobErrorText(job, native?.jobs ?? [job]), detail: job.details });
+    }
+  }, [liveImport, native?.jobs, reload]);
+
+  async function chosen(files: FileList | null) {
+    const picked = files?.[0];
+    if (!picked) return;
+    setUploading(true);
+    setError(null);
+    setSaid('');
+    try {
+      setImportedJob(await uploadEngineFile(picked));
+      void refreshNative();
+    } catch (e) {
+      setError({ message: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setUploading(false);
+      if (engineFile.current) engineFile.current.value = '';
+    }
+  }
 
   async function run(action: 'use' | 'remove', engine: InstalledEngine) {
     setPending(true);
@@ -70,7 +108,15 @@ export function SettingsEngine() {
   const needNewer = use ? modelsNeedingNewer(native, use) : [];
   return <div className="stack stack--lg native-engine-settings">
     <section className="st-card engine-list">
-      <div className="section-toolbar"><h2 className="h3">{tr("Installed engines")}</h2></div>
+      <div className="section-toolbar">
+        <h2 className="h3">{tr("Installed engines")}</h2>
+        <Btn size="sm" disabled={busy || running} title={running ? tr("Unload your running models first.") : undefined} onClick={() => engineFile.current?.click()}>
+          {tr(uploading ? "Uploading engine package…" : importing ? "Installing engine…" : "Import engine package…")}
+        </Btn>
+      </div>
+      <input ref={engineFile} type="file" accept=".zip,.tgz,.tar.gz,.tar.xz,.xz,.gz" hidden aria-label={tr("Import engine package")} onChange={e => void chosen(e.target.files)}/>
+      {importing ? <p className="small" role="status">{tr(uploading ? "Uploading the engine package…" : (liveImport?.summary || "Installing the engine package…"))}</p> : null}
+      {running ? <p className="small muted" role="status">{tr("Unload your running models first.")}</p> : null}
       <p className="small muted">{tr("Switch to an older engine to test something, then switch back to the newest. Updating to the latest is in About.")}</p>
       {list && !list.available ? <p className="small muted">{tr("Engines can be switched and deleted in the installed Strata app.")}</p> : null}
       {failed ? <p className="small inline-error" role="alert">{tr("The installed engines couldn't be read. Try again in a moment.")}</p> : null}

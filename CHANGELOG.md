@@ -2,8 +2,29 @@
 
 All notable changes to `strata-dsworkstation` are recorded here.
 
-The fork is based on upstream Strata `0.2.13` and uses engine `0.1.59.3`. The
+The fork is based on upstream Strata `0.2.13` and uses engine `0.1.59.4`. The
 fork release version is also the internal application version.
+
+## v0.2.13-dsworkstation.5
+
+### Changed
+
+- Engine `0.1.59.4`: the automatic expert-memory paths keep `H_RAM`, one quarter
+  of total physical RAM, free. `--mmap-experts auto` copies the CPU-lane experts
+  only when they fit beside that guard; otherwise it uses the RAM store, whose
+  automatic budget, growth floor and runtime reclaim are all bounded by
+  `H_RAM`. The default remains `auto`; explicit `--mmap-experts` and
+  `--ssd-cache` overrides are unchanged.
+- Client supports engine `0.1.59.4`: its DeepSeek memory plan uses the same
+  quarter-of-RAM guard when deciding whether all CPU-lane experts fit.
+- Settings → Engine has an English `Import engine package…` button. It reuses the
+  existing local engine-file upload, verification, installation and job status
+  flow; no model is loaded by the import.
+
+### Assets
+
+- `Strata-0.2.13-dsworkstation.5-windows-x64-setup.exe`
+- `Strata-0.2.13-dsworkstation.5-engine-0.1.59.4-windows-x86_64-cuda-cuda13.zip`
 
 ## v0.2.13-dsworkstation.4
 

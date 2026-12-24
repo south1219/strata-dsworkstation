@@ -16,14 +16,14 @@ After version 0.2.13 (engine 0.1.59), official Strata once stopped supporting th
 
 This fork provides a compiled full client installer containing:
 
-- [Strata-0.2.13-dsworkstation.4-windows-x64-setup.exe](https://github.com/south1219/strata-dsworkstation/releases/latest/download/Strata-0.2.13-dsworkstation.4-windows-x64-setup.exe): the client installer, containing host, control, node and harness.
-- [Strata-0.2.13-dsworkstation.4-engine-0.1.59.3-windows-x86_64-cuda-cuda13.zip](https://github.com/south1219/strata-dsworkstation/releases/latest/download/Strata-0.2.13-dsworkstation.4-engine-0.1.59.3-windows-x86_64-cuda-cuda13.zip): the engine package, containing the engine components for running multiple quantization versions of DeepSeek V4.1 Flash.
+- [Strata-0.2.13-dsworkstation.5-windows-x64-setup.exe](https://github.com/south1219/strata-dsworkstation/releases/latest/download/Strata-0.2.13-dsworkstation.5-windows-x64-setup.exe): the client installer, containing host, control, node and harness.
+- [Strata-0.2.13-dsworkstation.5-engine-0.1.59.4-windows-x86_64-cuda-cuda13.zip](https://github.com/south1219/strata-dsworkstation/releases/latest/download/Strata-0.2.13-dsworkstation.5-engine-0.1.59.4-windows-x86_64-cuda-cuda13.zip): the engine package, containing the engine components for running multiple quantization versions of DeepSeek V4.1 Flash.
 
 ## Installation
 
-- Run `Strata-0.2.13-dsworkstation.4-windows-x64-setup.exe`.
-- Install `Strata-0.2.13-dsworkstation.4-engine-0.1.59.3-windows-x86_64-cuda-cuda13.zip` through the client's engine-file installation flow, or place the folder in the Strata component engine directory.
-- Start Strata and select the 0.1.59.3 engine for DeepSeek models.
+- Run `Strata-0.2.13-dsworkstation.5-windows-x64-setup.exe`.
+- Install `Strata-0.2.13-dsworkstation.5-engine-0.1.59.4-windows-x86_64-cuda-cuda13.zip` through **Settings → Engine → Import engine package…**, or place the folder in the Strata component engine directory.
+- Start Strata and select the 0.1.59.4 engine for DeepSeek models.
 
 ### Supported models
 
@@ -94,7 +94,7 @@ Generate the standalone component ZIP with:
 
 ```text
 python packaging/package_engine.py --src <engine-folder> ^
-  --backend cuda --version 0.1.59.3 --platform windows-x86_64 ^
+  --backend cuda --version 0.1.59.4 --platform windows-x86_64 ^
   --arch sm_86 --min-driver nvidia=580.65 --variant cuda13 ^
   --build-id udmixed2 --entrypoint strata-dsv41.exe --out <out-dir>
 python packaging/package_engine.py --verify <package-folder>

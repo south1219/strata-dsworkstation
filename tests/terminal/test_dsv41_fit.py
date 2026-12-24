@@ -68,7 +68,7 @@ class UnifiedMemoryPlan(unittest.TestCase):
         self.assertFalse(p.get("uma"))
         self.assertEqual(p["tp"], 2)
         self.assertEqual(len(p["cards"]), 2)
-        self.assertTrue(any("Two cards share" in l for l in p["lines"]))
+        self.assertTrue(any("the engine's default shares every layer across 2 cards (TP2)" in l for l in p["lines"]))
 
     def test_the_smaller_set_is_recommended_for_a_small_unified_pc(self):
         self.assertEqual(F.recommend(32.0), "IST-DAS-1.75bpw")
@@ -159,3 +159,35 @@ class Rdna4Faster(unittest.TestCase):
             self.assertTrue(F.rdna4_faster(self.cards(2), "IST-DAS-2.25bpw", "amd"))     # one card of the two: the single-card rule
         finally:
             F._on_windows = orig
+
+
+class Engine01594RamGuard(unittest.TestCase):
+    """The 0.1.59.4 engine keeps H_RAM = a quarter of physical RAM free; the client plan uses the same rule."""
+
+    @staticmethod
+    def cards(n=4, gb=20.0):
+        return [{"index": i, "name": "NVIDIA GeForce RTX 3080", "vram_gb": gb, "vendor": "nvidia", "arch": "sm_86"} for i in range(n)]
+
+    def test_h_ram_is_a_quarter_of_physical_ram(self):
+        self.assertEqual(F.H_RAM_FRACTION, 0.25)
+        self.assertEqual(F.ram_guard_gb(256.0), 64.0)
+        self.assertEqual(F.ram_guard_gb(None), 0.0)
+
+    def test_the_4x20gb_256gb_box_no_longer_claims_every_q4_expert_fits(self):
+        orig = F._on_windows
+        F._on_windows = lambda: False
+        try:
+            p = F.plan(self.cards(), 256.0, 900.0, 131072, model="UD-Q4_K_XL", vendor="nvidia")
+            self.assertEqual(p["tp"], 4)
+            self.assertAlmostEqual(p["ram_needed_gb"], p["cpu_experts_gb"] + 64.0, places=1)
+            self.assertEqual(p["verdict"], "tight")          # 226.4 GB CPU lane + 64 GB H_RAM > 256 GB
+            # A model whose CPU lane fits beside H_RAM still gets the "fits" verdict.
+            q = F.plan(self.cards(), 256.0, 900.0, 131072, model="IST-DAS-2.00bpw", vendor="nvidia")
+            self.assertAlmostEqual(q["ram_needed_gb"], q["cpu_experts_gb"] + 64.0, places=1)
+            self.assertEqual(q["verdict"], "fits")
+        finally:
+            F._on_windows = orig
+
+    def test_the_model_description_names_the_supported_engine(self):
+        self.assertIn("0.1.59.4", F.MEASURED)
+        self.assertNotIn("0.1.59.3", F.MEASURED)

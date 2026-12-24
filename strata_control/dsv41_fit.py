@@ -46,12 +46,12 @@ ENGRAM_GB = ENGRAM_BYTES / GB                            # 202.8
 DOWNLOAD_GB = MAIN_BYTES / GB                            # 508.4
 RESERVE_GB = 1.15                     # per card: the 600 MiB the engine leaves free (--reserve-mib) and ~0.5 GB of its buffers
                                       # (measured: dense weights + experts + free = 33.8 of an R9700's 34.4 GB)
-REST_RAM_GB = 9.0                     # RAM the engine and the system keep besides the experts ("beside 9 GB for the rest")
+H_RAM_FRACTION = 0.25                 # engine 0.1.59.4: H_RAM is one quarter of the PC's total physical RAM
 SPARE_FITS_GB = 4.0                   # RAM left beyond the CPU lane's experts below which "fits" becomes "tight"
 DISK_HEADROOM_GB = 6.0                # the pack folder (hash tables, tokenizer) and room to work
 SMALLEST_CARD_GB = 8.0                # a card under this adds little: the dense weights alone are ~4 GB of it per card of four
 MEASURED = ("4 x Radeon AI PRO R9700 (32 GB) with 251 GB of RAM: prompts of 3,000 tokens read at 143-181 tokens a second, answers "
-            "at 25-31 tokens a second with --tp 2 on the earlier engine; the 0.1.59.3 automatic split is not measured here; "
+            "at 25-31 tokens a second with --tp 2 on the earlier engine; the 0.1.59.4 automatic split and H_RAM memory guard are not measured here; "
             "one answer at a time")
 
 
@@ -426,7 +426,7 @@ def split_layers(weights: list[float], layers: int = LAYERS) -> list[tuple[int, 
 
 
 def tp_for(n_cards: int, cards: list[dict] | None = None) -> int:
-    """The width predicted for the 0.1.59.3 DeepSeek engine's own default (the client writes no --tp).
+    """The width predicted for the 0.1.59.4 DeepSeek engine's own default (the client writes no --tp).
 
     The engine chooses TP=N for a GGUF on 2, 4 or 8 visible cards; other counts start as a layer split (tp 1).
     It also checks the model's geometry and can lower the width.  `cards` stays in the signature for callers that
@@ -443,6 +443,11 @@ def _default_tp_line(n_cards: int, tp: int) -> str:
                 "It checks the model shape and may choose a narrower split.")
     return (f"{n_cards} cards: the engine's default keeps whole layers on each card (layer split) "
             "for this card count; no --tp is written.")
+
+
+def ram_guard_gb(ram_gb: float | None) -> float:
+    """H_RAM of the 0.1.59.4 DeepSeek engine: a quarter of total physical RAM kept free by the auto memory paths."""
+    return float(ram_gb or 0.0) * H_RAM_FRACTION
 
 
 def _plan_ista(model: str, cards: list[dict] | None, ram_gb: float | None, disk_free_gb: float | None, context: int,
@@ -515,7 +520,7 @@ def _plan_ista(model: str, cards: list[dict] | None, ram_gb: float | None, disk_
         if n >= 2:
             lines.append(_default_tp_line(n, out["tp"]))
         if ram_gb:
-            all_cached = out["cpu_experts_gb"] + REST_RAM_GB
+            all_cached = out["cpu_experts_gb"] + ram_guard_gb(ram_gb)
             out["ram_needed_gb"] = _round1(all_cached)
             out["spill_gb"] = _round1(max(0.0, all_cached - float(ram_gb)))
             out["spare_ram_gb"] = _round1(max(0.0, float(ram_gb) - all_cached))
@@ -636,7 +641,7 @@ def plan(cards: list[dict] | None, ram_gb: float | None, disk_free_gb: float | N
 
     Keys: cards (per card: index, name, vram_gb, layers, dense_gb, experts_gb, experts), experts_in_vram, experts_total, vram_experts_gb,
     cpu_experts_gb, ram_needed_gb, spill_gb, spare_ram_gb, verdict (fits / tight / spills / unknown / no_card),
-    tp (the width predicted for the engine's own default), args (empty: 0.1.59.3 chooses --tp itself),
+    tp (the width predicted for the engine's own default), args (empty: 0.1.59.4 chooses --tp itself),
     download_gb, engram_gb, disk_need_gb, disk_ok, lines (plain words, one idea each), warnings (the risks, plainly), measured.
     `cards[].layers` is the layer-split estimate kept for the memory arithmetic; when tp>1 it is not the actual layout.
     On a unified-memory APU (Ryzen AI Max, gfx1151) the plan counts one pool: also `uma: True` and `streamed_gb` (the experts
@@ -695,7 +700,7 @@ def plan(cards: list[dict] | None, ram_gb: float | None, disk_free_gb: float | N
         out["tp"] = tp_for(n)
         out["args"] = []
         if ram_gb:
-            needed = out["cpu_experts_gb"] + REST_RAM_GB
+            needed = out["cpu_experts_gb"] + ram_guard_gb(ram_gb)
             spare = float(ram_gb) - needed
             out["ram_needed_gb"] = _round1(needed)
             out["spare_ram_gb"] = _round1(max(0.0, spare))
@@ -730,7 +735,8 @@ def plan(cards: list[dict] | None, ram_gb: float | None, disk_free_gb: float | N
                              f"are in graphics memory.")
         lines.append(f"The other {EXPERTS - in_vram:,} experts ({out['cpu_experts_gb']:.0f} GB) are computed on the CPU, read in place "
                      "from the model's files: they need that much free RAM to stay cached "
-                     f"({out.get('ram_needed_gb', out['cpu_experts_gb'] + REST_RAM_GB):.0f} GB with {REST_RAM_GB:.0f} GB for the system and the engine).")
+                     f"({out.get('ram_needed_gb', out['cpu_experts_gb'] + ram_guard_gb(ram_gb)):.0f} GB with "
+                     f"{ram_guard_gb(ram_gb):.0f} GB H_RAM kept free for the system and the engine).")
         if out["verdict"] == "spills":
             warns.append(f"This computer has {ram_gb:.0f} GB of RAM and {out['ram_needed_gb']:.0f} GB would keep the CPU's share of the experts "
                          f"cached: about {out['spill_gb']:.0f} GB of them are read from the SSD while the model answers, which is slow "

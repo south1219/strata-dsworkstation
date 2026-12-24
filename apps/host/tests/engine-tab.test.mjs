@@ -6,6 +6,8 @@ import { listEngines, changeEngine } from '../server/engine-library.mjs';
 import { plainEngineError } from '../server/update-messages.mjs';
 import { createControl } from '../server/control-runtime.mjs';
 import { checkComponentUpdates } from '../server/updates.mjs';
+import { engineTooOld } from '../server/engine-version.mjs';
+import { RAM_KEEP_MIN_ENGINE } from '../server/native-resources.mjs';
 
 const src = name => read(new URL(`../${name}`, import.meta.url), 'utf8');
 const json = name => JSON.parse(src(`src/locales/${name}.json`));
@@ -111,6 +113,10 @@ test('engine helpers: sizes, makes and version order', () => {
   assert.equal(versionLess('0.1.49', '0.1.49.1'), true);
   assert.equal(versionLess('0.1.55', '0.1.55'), false);
   assert.equal(versionLess('0.1.56', '0.1.55.1'), false);
+  assert.equal(versionLess('0.1.59.3', '0.1.59.4'), true);
+  assert.equal(versionLess('0.1.59.4', '0.1.59.4'), false);
+  assert.equal(engineTooOld('0.1.59.4', RAM_KEEP_MIN_ENGINE), false);
+  assert.equal(engineTooOld('0.1.59.4', '0.1.60'), true);
 });
 
 test('a switch to an older engine warns about the installed models that need a newer one, and does not refuse', () => {
@@ -145,6 +151,22 @@ test('the engine in use has no Delete button; every other row has Use this (when
   assert.match(page, /engine\.can_use \? <Btn[\s\S]*?\{tr\("Use this"\)\}/);
   assert.match(page, /disabled=\{busy \|\| !engine\.can_delete\}/);
   assert.match(page, /run\('remove', del\)/);
+});
+
+test('Engine tab imports a local engine package through the existing upload and install-file job', () => {
+  const page = src('src/components/SettingsEngine.tsx');
+  assert.match(page, /Import engine package…/);
+  assert.match(page, /engineFile\.current\?\.click\(\)/);
+  assert.match(page, /accept="\.zip,\.tgz,\.tar\.gz,\.tar\.xz,\.xz,\.gz"/);
+  assert.match(page, /await uploadEngineFile\(picked\)/);
+  assert.match(page, /disabled=\{busy \|\| running\}/);
+  assert.match(page, /liveImport\?\.state === 'running'/);
+  assert.match(page, /jobErrorText\(job, native\?\.jobs \?\? \[job\]\)/);
+  assert.match(page, /void reload\(\)/);
+  assert.match(page, /void refreshNative\(true\)/);
+  const engines = src('src/lib/engines.ts');
+  assert.match(engines, /fetch\('\/api\/engine\/from-file', \{ method: 'POST', headers: \{ 'x-file-name': file\.name \}, body: file \}\)/);
+  assert.match(src('src/components/EngineFirstRun.tsx'), /await uploadEngineFile\(picked\)/);
 });
 
 test('the engine catalogs: same keys and placeholders in nine languages, none still English, none in another catalog, and every sentence of the host is in them', () => {

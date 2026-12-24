@@ -16,14 +16,14 @@ Strata官方在0.2.13版本（0.1.59版本引擎）后一度停止了对deepseek
 
 本fork提供编译的完整客户端安装包，包含：
 
-- [Strata-0.2.13-dsworkstation.4-windows-x64-setup.exe](https://github.com/south1219/strata-dsworkstation/releases/latest/download/Strata-0.2.13-dsworkstation.4-windows-x64-setup.exe)：客户端安装包，包含host、control、node、harness。
-- [Strata-0.2.13-dsworkstation.4-engine-0.1.59.3-windows-x86_64-cuda-cuda13.zip](https://github.com/south1219/strata-dsworkstation/releases/latest/download/Strata-0.2.13-dsworkstation.4-engine-0.1.59.3-windows-x86_64-cuda-cuda13.zip)：引擎包，包含用于运行Deepseek v4.1 flash多种量化版本的引擎组件。
+- [Strata-0.2.13-dsworkstation.5-windows-x64-setup.exe](https://github.com/south1219/strata-dsworkstation/releases/latest/download/Strata-0.2.13-dsworkstation.5-windows-x64-setup.exe)：客户端安装包，包含host、control、node、harness。
+- [Strata-0.2.13-dsworkstation.5-engine-0.1.59.4-windows-x86_64-cuda-cuda13.zip](https://github.com/south1219/strata-dsworkstation/releases/latest/download/Strata-0.2.13-dsworkstation.5-engine-0.1.59.4-windows-x86_64-cuda-cuda13.zip)：引擎包，包含用于运行Deepseek v4.1 flash多种量化版本的引擎组件。
 
 ## 安装方式
 
-- 运行 `Strata-0.2.13-dsworkstation.4-windows-x64-setup.exe`。
-- 通过客户端的引擎文件安装流程安装 `Strata-0.2.13-dsworkstation.4-engine-0.1.59.3-windows-x86_64-cuda-cuda13.zip`，或把该文件夹放到 Strata 组件引擎目录下。
-- 启动 Strata，为 DeepSeek 模型选择 0.1.59.3 引擎。
+- 运行 `Strata-0.2.13-dsworkstation.5-windows-x64-setup.exe`。
+- 通过客户端的 **Settings → Engine → Import engine package…** 安装 `Strata-0.2.13-dsworkstation.5-engine-0.1.59.4-windows-x86_64-cuda-cuda13.zip`，或把该文件夹放到 Strata 组件引擎目录下。
+- 启动 Strata，为 DeepSeek 模型选择 0.1.59.4 引擎。
 
 ### 支持的模型版本
 
@@ -93,7 +93,7 @@ python -m compileall strata_control
 
 ```text
 python packaging/package_engine.py --src <engine-folder> ^
-  --backend cuda --version 0.1.59.3 --platform windows-x86_64 ^
+  --backend cuda --version 0.1.59.4 --platform windows-x86_64 ^
   --arch sm_86 --min-driver nvidia=580.65 --variant cuda13 ^
   --build-id udmixed2 --entrypoint strata-dsv41.exe --out <out-dir>
 python packaging/package_engine.py --verify <package-folder>

@@ -393,5 +393,12 @@ class HipTwoFamilies(HipCards):
         self.assertIn("gfx1030", text)
 
 
+class EngineVersionRecognition(unittest.TestCase):
+    def test_0_1_59_4_is_recognized_as_newer_client_engine(self):
+        self.assertEqual(dsv41_engine.version_key("0.1.59.4-windows-x86_64-cuda-cuda13"), (0, 1, 59, 4))
+        self.assertGreater(dsv41_engine.version_key("0.1.59.4-windows-x86_64-cuda-cuda13"),
+                           dsv41_engine.version_key("0.1.59.3-windows-x86_64-cuda-cuda13"))
+
+
 if __name__ == "__main__":
     unittest.main()

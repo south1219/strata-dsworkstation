@@ -9409,7 +9409,7 @@ def dsv41_prefill_chunk_args(cards, ram_gb) -> list:
     shows no quality move.  Only where the shared pool has room; STRATA_DSV41_NO_BIG_CHUNK=1 leaves the engine's own choice.
 
     This argument only sets the chunk size.  CPU-native chunk computation is the engine's own separate default decision
-    (dsv41_config_env below writes no DS4_CHUNK_CPU_NATIVE: the 0.1.59.3 engine enables it automatically when its plan
+    (dsv41_config_env below writes no DS4_CHUNK_CPU_NATIVE: the 0.1.59.4 engine enables it automatically when its plan
     has exactly one trunk-owning group and the chunk is not on the flow path).
 
     A 16,384-token chunk on the 128 GB box (2026-10-26, engine 0.1.51, the same set, 1-2 runs a point): 8K 119.8 -> 119.4 (nothing,
@@ -9429,7 +9429,7 @@ def dsv41_prefill_chunk_args(cards, ram_gb) -> list:
 def dsv41_config_env(cards) -> dict:
     """Engine env settings for the DeepSeek engine on a unified-memory APU (Ryzen AI Max, gfx1151).
 
-    DS4_CHUNK_CPU_NATIVE is deliberately not written: with the 0.1.59.3 engine, unset means its own Auto rule
+    DS4_CHUNK_CPU_NATIVE is deliberately not written: with the 0.1.59.4 engine, unset means its own Auto rule
     (on for exactly one trunk-owning group, off for ordinary multiple-trunk plans and on the flow path).  A
     profile that must opt out until measured can set DS4_CHUNK_CPU_NATIVE=0 explicitly.
 

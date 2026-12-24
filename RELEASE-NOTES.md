@@ -1,46 +1,51 @@
-# Strata 0.2.13 dsworkstation.4
+# Strata 0.2.13 dsworkstation.5
 
 Release date: 2026-12-24  
 Base: upstream Strata `v0.2.13`  
-Engine: `0.1.59.3` (udmixed2, Windows x86_64 CUDA 13, `sm_86`)  
+Engine: `0.1.59.4` (udmixed2, Windows x86_64 CUDA 13, `sm_86`)  
 Status: unofficial fork  
 Full history: [CHANGELOG.md](CHANGELOG.md)
 
 ## Changes in this release
 
-- Engine 0.1.59.3 adds adapted whole-block uneven full tensor parallel for GGUF,
-  automatic TP2/TP4/TP8 selection for 2/4/8 cards, the v1 hetero TP planner, and
-  CPU-native chunked prefill enabled by default where its single-trunk-group
-  conditions are legal.
-- DSpark helper-only remains experimental and disabled by default.
-- Client bugs fixed.
-- The client passes through the new `--hetero-tp` and `--dspark-helper` options.
-  The default prompt chunk size is unchanged pending client measurements.
+- Engine 0.1.59.4 keeps **H_RAM = 25% of total physical RAM** available to the
+  system and other work. The default `--mmap-experts auto` copies the CPU-lane
+  experts into RAM only when they fit beside that guard; otherwise they stay in
+  the model files and the automatic RAM store is sized to `available RAM − H_RAM`.
+  Store growth stops at the same floor and runtime reclaim releases whole store
+  chunks when available RAM falls below it. Explicit `--mmap-experts` and
+  `--ssd-cache` overrides are unchanged.
+- Settings → Engine has an **Import engine package…** button for a local `.zip`,
+  `.tar.gz`, `.tgz` or `.tar.xz`. It reuses the existing engine-file installation
+  flow and shows the running job and its error message. The new labels are English
+  only for now.
+- The client recognises engine 0.1.59.4; its DeepSeek memory plan uses the same
+  quarter-of-RAM guard for the “all CPU-lane experts fit” verdict.
 
 ## Assets
 
 GitHub release assets are limited to these two files:
 
 ```text
-Strata-0.2.13-dsworkstation.4-windows-x64-setup.exe
-Strata-0.2.13-dsworkstation.4-engine-0.1.59.3-windows-x86_64-cuda-cuda13.zip
+Strata-0.2.13-dsworkstation.5-windows-x64-setup.exe
+Strata-0.2.13-dsworkstation.5-engine-0.1.59.4-windows-x86_64-cuda-cuda13.zip
 ```
 
 SHA-256:
 
 ```text
-AF068569D57EACD9DC722EC2665BC1ADD613EE103D2037FB4B2C656FB45ECEAF  Strata-0.2.13-dsworkstation.4-windows-x64-setup.exe
-640D459F5A8B30D95573B6A01E3BFFC44166BA9AB37D0C9A0B8D9370B75E64B8  Strata-0.2.13-dsworkstation.4-engine-0.1.59.3-windows-x86_64-cuda-cuda13.zip
+PENDING_CLIENT_SHA256  Strata-0.2.13-dsworkstation.5-windows-x64-setup.exe
+PENDING_ENGINE_SHA256  Strata-0.2.13-dsworkstation.5-engine-0.1.59.4-windows-x86_64-cuda-cuda13.zip
 ```
 
-The engine package is version `0.1.59.3` (`udmixed2`) and is shipped separately from
+The engine package is version `0.1.59.4` (`udmixed2`) and is shipped separately from
 the Windows client installer. No source ZIP, minimal patch or checksum file is a
 release asset.
 
 ## Installation
 
-1. Run `Strata-0.2.13-dsworkstation.4-windows-x64-setup.exe`.
-2. If the engine is not installed, install `Strata-0.2.13-dsworkstation.4-engine-0.1.59.3-windows-x86_64-cuda-cuda13.zip` through Settings → Engine.
+1. Run `Strata-0.2.13-dsworkstation.5-windows-x64-setup.exe`.
+2. Install `Strata-0.2.13-dsworkstation.5-engine-0.1.59.4-windows-x86_64-cuda-cuda13.zip` through Settings → Engine → Import engine package…, or use the Terminal's engine-file flow.
 3. Start Strata and select the DeepSeek-V4.1-Flash 1017 or 1214 model and quantization to download or load.
 4. Obtain model weights from their publishers and comply with their licences. Model weights are not redistributed in this release.
 
@@ -50,6 +55,7 @@ release asset.
 - The standalone engine package declares only `sm_86`; other compute capabilities have not been validated.
 - Automatic updates are not disabled in this build; an upstream update may replace fork behaviour. This is planned for a later revision.
 - DSpark helper-only is experimental and disabled by default; enable it only with `DS4_DSPARK_HELPER_EXPERIMENTAL=1` and treat it as unsupported for production use.
+- The new import button is English-only; other interface strings keep their existing translations.
 - The engine ZIP contains NVIDIA cuBLAS runtime DLLs. The redistribution basis is documented in the README under the NVIDIA CUDA EULA.
 
 ## Licence and attribution
