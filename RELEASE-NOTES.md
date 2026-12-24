@@ -34,8 +34,8 @@ Strata-0.2.13-dsworkstation.5-engine-0.1.59.4-windows-x86_64-cuda-cuda13.zip
 SHA-256:
 
 ```text
-PENDING_CLIENT_SHA256  Strata-0.2.13-dsworkstation.5-windows-x64-setup.exe
-PENDING_ENGINE_SHA256  Strata-0.2.13-dsworkstation.5-engine-0.1.59.4-windows-x86_64-cuda-cuda13.zip
+1312AD57C0A335CB525DD37D2966983C1F066514B69DCF98A87713A422BA562B  Strata-0.2.13-dsworkstation.5-windows-x64-setup.exe
+DC0F0F3D4DAE7073E55234E62B93AFBF2BBC477472FECA567CDEA57EA51DBC93  Strata-0.2.13-dsworkstation.5-engine-0.1.59.4-windows-x86_64-cuda-cuda13.zip
 ```
 
 The engine package is version `0.1.59.4` (`udmixed2`) and is shipped separately from
